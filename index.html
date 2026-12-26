@@ -27,6 +27,7 @@
     <nav class="tabs" aria-label="Main">
       <button class="tab is-active" data-view="report">Report an issue</button>
       <button class="tab" data-view="issues">Live issues</button>
+      <button class="tab" data-view="fixed">Fixed issues</button>
       <button class="tab" data-view="dashboard">Staff dashboard</button>
     </nav>
     <div class="topbar-actions">
@@ -136,10 +137,11 @@
     <!-- ============ VIEW 2: LIVE ISSUES ============ -->
     <section id="view-issues" class="view" aria-label="Live issues">
       <div class="toolbar">
-        <h2>Live issues</h2>
+        <h2 id="issues-heading">Live issues</h2>
         <div class="filters">
           <select id="filter-status" aria-label="Filter by status">
             <option value="open">All open</option>
+            <option value="fixed">Fixed issues</option>
             <option value="all">Everything</option>
             <option>Reported</option>
             <option>Assigned</option>

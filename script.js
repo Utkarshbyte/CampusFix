@@ -102,7 +102,7 @@ function level(p) {
 const SLA_HOURS = { critical: 12, high: 24, medium: 48, low: 72 };
  
 function isOverdue(r) {
-  if (r.status === 'Resolved') return false;
+  if (r.status === 'Resolved' || r.status === 'Verified Closed') return false;
   const created = getCreatedAt(r);
   const hrs = (Date.now() - created) / 3600000;
   return hrs > SLA_HOURS[level(priority(r))];
@@ -121,13 +121,26 @@ function showView(name) {
       return;
     }
   }
-  document.querySelectorAll('.view').forEach((v) => v.classList.toggle('is-active', v.id === 'view-' + name));
+  const viewId = name === 'fixed' ? 'issues' : name;
+  document.querySelectorAll('.view').forEach((v) => v.classList.toggle('is-active', v.id === 'view-' + viewId));
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('is-active', t.dataset.view === name));
   if (name === 'report') {
     initReportMap();
     setTimeout(() => reportMap && reportMap.invalidateSize(), 50);
   }
-  if (name === 'issues') {
+  if (name === 'issues' || name === 'fixed') {
+    const heading = $('#issues-heading');
+    const statusSel = $('#filter-status');
+    if (name === 'fixed') {
+      if (heading) heading.textContent = 'Fixed issues';
+      if (statusSel) { statusSel.value = 'fixed'; statusSel.hidden = true; }
+    } else {
+      if (heading) heading.textContent = 'Live issues';
+      if (statusSel) {
+        statusSel.hidden = false;
+        if (statusSel.value === 'fixed') statusSel.value = 'open';
+      }
+    }
     initMap();
     if (map) map.invalidateSize();
     renderIssues();
@@ -496,7 +509,12 @@ function visibleReports() {
   const s = $('#filter-status').value;
   const c = $('#filter-category').value;
   return (reports || [])
-    .filter((r) => (s === 'all' ? true : s === 'open' ? r.status !== 'Resolved' : r.status === s))
+    .filter((r) => {
+      if (s === 'all') return true;
+      if (s === 'open') return r.status !== 'Verified Closed';
+      if (s === 'fixed') return r.status === 'Verified Closed';
+      return r.status === s;
+    })
     .filter((r) => c === 'all' || r.category === c)
     .sort((a, b) => priority(b) - priority(a));
 }
@@ -506,7 +524,7 @@ function ticketCard(r) {
   const created = getCreatedAt(r);
   const hasPin = Boolean(getReportCoords(r));
   return `
-  <article class="ticket ${lv === 'critical' && r.status !== 'Resolved' ? 'is-critical' : ''}" data-id="${esc(r.id)}" tabindex="0">
+  <article class="ticket ${lv === 'critical' && r.status !== 'Resolved' && r.status !== 'Verified Closed' ? 'is-critical' : ''}" data-id="${esc(r.id)}" tabindex="0">
     <div class="ticket-top"><span class="ticket-id">${esc(r.id)}</span>${badge(p, lv)}</div>
     ${r.photo ? `<div class="ticket-photo"><img src="${r.photo}" alt="Report photo" style="width:100%; border-radius:6px; margin:8px 0; max-height:160px; object-fit:cover;" /></div>` : ''}
     <h3>${esc(r.summary)}</h3>
@@ -521,10 +539,14 @@ function ticketCard(r) {
         ${r.reports > 1 ? `<span>${r.reports} reports</span>` : ''}
         <span>${timeAgo(created)}</span>
       </div>
-      ${(r.status === 'Resolved' || r.status === 'Verified Closed') ? `
+      ${r.status === 'Resolved' ? `
       <div style="display: flex; gap: 6px; margin-top: 8px; width: 100%;">
-        <button class="btn-secondary small verify-btn" style="flex: 1; padding: 6px;" data-id="${esc(r.id)}">Verify (${r.verifications || 0}/3)</button>
-        <button class="btn-ghost small flag-btn" style="padding: 6px; color: var(--alert); border-color: var(--alert);" data-id="${esc(r.id)}">Flag Fake</button>
+        <button class="btn-secondary small verify-btn" style="flex: 1; padding: 6px;" data-id="${esc(r.id)}">Confirm fix (${Math.min(r.verifications || 0, 3)}/3)</button>
+        <button class="btn-ghost small flag-btn" style="padding: 6px; color: var(--alert); border-color: var(--alert);" data-id="${esc(r.id)}">Not fixed</button>
+      </div>` : ''}
+      ${r.status === 'Verified Closed' ? `
+      <div style="display: flex; gap: 6px; margin-top: 8px; width: 100%;">
+        <button class="btn-ghost small flag-btn" style="width: 100%; padding: 6px; color: var(--alert); border-color: var(--alert);" data-id="${esc(r.id)}">Not fixed yet</button>
       </div>` : ''}
     </div>
   </article>`;
@@ -624,20 +646,22 @@ function setupIssues() {
       e.stopPropagation();
       e.target.disabled = true; e.target.textContent = "...";
       try {
-        await fetch(`${API_BASE}/api/reports/${e.target.dataset.id}/verify`, { method: 'POST' });
-        toast('Fix verified!'); await loadReports(); renderIssues();
-      } catch (err) { toast('Error verifying.'); }
+        const res = await fetch(`${API_BASE}/api/reports/${e.target.dataset.id}/verify`, { method: 'POST' });
+        const updated = res.ok ? await res.json() : null;
+        toast(updated?.status === 'Verified Closed' ? 'Fix confirmed! Moved to Fixed issues.' : 'Fix confirmed!');
+        await loadReports(); renderIssues();
+      } catch (err) { toast('Error confirming fix.'); }
       return;
     }
     // Handle Flag
     if (e.target.classList.contains('flag-btn')) {
       e.stopPropagation();
-      if(!confirm("Are you sure this issue is NOT actually fixed? This will alert staff.")) return;
+      if(!confirm("Mark this issue as not fixed yet? Staff will be alerted.")) return;
       e.target.disabled = true; e.target.textContent = "...";
       try {
         await fetch(`${API_BASE}/api/reports/${e.target.dataset.id}/flag`, { method: 'POST' });
-        toast('Flagged! Issue reopened.'); await loadReports(); renderIssues();
-      } catch (err) { toast('Error flagging.'); }
+        toast('Reopened — marked as not fixed yet.'); await loadReports(); renderIssues();
+      } catch (err) { toast('Error reopening issue.'); }
       return;
     }
     // Handle regular ticket click
@@ -648,11 +672,11 @@ function setupIssues() {
  
 /* ---------- 4d. STAFF DASHBOARD ---------- */
 function renderDashboard() {
-  const open = reports.filter((r) => r.status !== 'Resolved');
+  const open = reports.filter((r) => r.status !== 'Resolved' && r.status !== 'Verified Closed');
   const critical = open.filter((r) => level(priority(r)) === 'critical');
   
   // FIX: handle lowercase resolvedat 
-  const resolved = reports.filter((r) => r.status === 'Resolved' && getResolvedAt(r));
+  const resolved = reports.filter((r) => (r.status === 'Resolved' || r.status === 'Verified Closed') && getResolvedAt(r));
   const avg = resolved.length
     ? resolved.reduce((sum, r) => sum + (getResolvedAt(r) - getCreatedAt(r)) / 3600000, 0) / resolved.length : 0;
   

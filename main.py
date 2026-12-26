@@ -458,14 +458,26 @@ def verify_report(report_id: str):
         if not res.data:
             raise HTTPException(status_code=404, detail="Report not found")
             
+        current_status = res.data[0].get("status")
         current_count = res.data[0].get("verifications") or 0
-        new_count = current_count + 1
-        
+        if current_status == "Verified Closed" or current_count >= 3:
+            if current_count > 3 or current_status != "Verified Closed":
+                updated = (
+                    supabase.table("reports")
+                    .update({"verifications": 3, "status": "Verified Closed"})
+                    .eq("id", report_id)
+                    .execute()
+                )
+                return updated.data[0]
+            full = supabase.table("reports").select("*").eq("id", report_id).execute()
+            return full.data[0]
+
+        new_count = min(current_count + 1, 3)
         payload = {"verifications": new_count}
-        # Automatically fully close the ticket when 3 students verify it
+        # Automatically close the ticket when 3 students confirm it
         if new_count >= 3:
             payload["status"] = "Verified Closed"
-            
+
         updated = supabase.table("reports").update(payload).eq("id", report_id).execute()
         return updated.data[0]
     except Exception as e:
