@@ -67,6 +67,13 @@ async function loadReports() {
       const res = await fetch(`${API_BASE}/api/reports`);
       if (!res.ok) throw new Error('Bad response');
       reports = await res.json();
+      if ($('#view-issues').classList.contains('is-active')) {
+        initMap();
+        renderIssues();
+      }
+      if ($('#view-dashboard').classList.contains('is-active')) {
+        renderDashboard();
+      }
       return;
     } catch (err) {
       toast('Could not reach the server. Make sure main.py is running.');
@@ -76,11 +83,11 @@ async function loadReports() {
  
 /* ---------- 3. PRIORITY SCORE ---------- */
 function priority(r) {
-  const loc = LOCATIONS.find((l) => l.name === r.location)?.weight ?? 1;
+  const loc = LOCATIONS.find((l) => l.name.toLowerCase() === String(r.location || '').trim().toLowerCase())?.weight ?? 1;
   const created = getCreatedAt(r);
-  const hrs = Math.min((Date.now() - created) / 3600000, 48);
-  const dupes = Math.min((r.reports - 1) * 2, 10);
-  return Math.round(r.severity * 3 + (r.safety ? 5 : 0) + dupes + loc + hrs / 8);
+  const hrs = Math.min(Math.max(0, (Date.now() - created) / 3600000), 48);
+  const dupes = Math.min(((r.reports ?? 1) - 1) * 2, 10);
+  return Math.round((r.severity ?? 2) * 3 + (r.safety ? 5 : 0) + dupes + loc + hrs / 8);
 }
 
 function level(p) {
@@ -114,7 +121,13 @@ function showView(name) {
   }
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('is-active', v.id === 'view-' + name));
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('is-active', t.dataset.view === name));
-  if (name === 'issues') { initMap(); renderIssues(); setTimeout(() => map && map.invalidateSize(), 50); }
+  if (name === 'issues') {
+    initMap();
+    if (map) map.invalidateSize();
+    renderIssues();
+    if (!reports.length) loadReports();
+    setTimeout(() => map && map.invalidateSize(), 50);
+  }
   if (name === 'dashboard') renderDashboard();
   window.scrollTo({ top: 0 });
 }
@@ -277,7 +290,8 @@ function initMap() {
 }
  
 function position(r) {
-  const loc = LOCATIONS.find((l) => l.name === r.location) || { dLat: 0, dLng: 0 };
+  const target = String(r.location || '').trim().toLowerCase();
+  const loc = LOCATIONS.find((l) => l.name.toLowerCase() === target) || { dLat: 0, dLng: 0 };
   const n = parseInt(String(r.id).replace(/\D/g, ''), 10) || 0;
   const jitter = ((n % 7) - 3) * 0.00007;
   return [CAMPUS_CENTER[0] + loc.dLat + jitter, CAMPUS_CENTER[1] + loc.dLng - jitter];

@@ -51,8 +51,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   padding: 16px 0;
 }
 .brand-mark {
-  width: 20px; height: 20px; border-radius: 4px;
-  background: repeating-linear-gradient(135deg, var(--signal) 0 5px, var(--ink) 5px 10px);
+  width: 26px; height: 26px; flex-shrink: 0; display: block;
 }
 .tabs { display: flex; gap: 4px; }
 .tab {

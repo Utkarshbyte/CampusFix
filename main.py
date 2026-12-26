@@ -43,7 +43,7 @@ app.add_middleware(
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite")
 client = (
-    genai.Client(api_key=GEMINI_API_KEY, http_options={"timeout": 20.0})
+    genai.Client(api_key=GEMINI_API_KEY, http_options={"timeout": 20000})
     if GEMINI_API_KEY
     else None
 )
