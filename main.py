@@ -59,7 +59,14 @@ if SUPABASE_URL and SUPABASE_KEY:
     except Exception as e:
         print(f"Supabase connection warning: {e}")
 
-ADMIN_TOKEN_SECRET = os.getenv("ADMIN_TOKEN_SECRET") or secrets.token_hex(32)
+def _get_token_secret() -> str:
+    explicit = os.getenv("ADMIN_TOKEN_SECRET")
+    if explicit:
+        return explicit
+    seed = f"{os.getenv('SUPABASE_URL', '')}:{os.getenv('SUPABASE_KEY', '')}:campusfix-admin"
+    return hashlib.sha256(seed.encode("utf-8")).hexdigest()
+
+ADMIN_TOKEN_SECRET = _get_token_secret()
 TOKEN_TTL_SECONDS = 60 * 60 * 24 * 7  # 7 days
 
 # ==========================================
