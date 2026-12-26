@@ -7,7 +7,7 @@ CampusFix is a real-time issue reporting platform for universities. Students dro
 ## Features
 
 - **Quick Issue Reporting**: Upload or capture a photo, describe the issue by typing or using built-in voice input (`hi-IN` Hindi / `en-IN` English via the Web Speech API), and select the campus location and optional room/spot.
-- **AI Triage & Routing**: Uses Google Gemini (`google-genai`, defaulting to `gemini-2.5-flash`) with retry and fallback logic to extract:
+- **AI Triage & Routing**: Uses Google Gemini (`google-genai`, defaulting to `gemini-2.5-flash-lite`) with retry and fallback logic to extract:
   - **Category**: `Electrical`, `Plumbing and water`, `IT and Wi-Fi`, `Lab equipment`, `Furniture`, `Cleanliness`, `Civil and structure`, `Safety and security`, or `General`
   - **Responsible Department**
   - **Severity** (`1`–`5`) and **Safety Hazard Flag**
@@ -107,7 +107,7 @@ Copy `.env.example` to `.env` and fill in your credentials:
 ```env
 # Gemini API Key
 GEMINI_API_KEY=your_gemini_api_key_here
-GEMINI_MODEL=gemini-2.5-flash
+GEMINI_MODEL=gemini-2.5-flash-lite
 
 # Supabase Credentials
 SUPABASE_URL=your_supabase_project_url
