@@ -85,26 +85,62 @@ def _fallback_triage(description: str) -> dict:
         "severity": 2,
         "safety": False,
         "summary": (description[:67] + "...") if len(description) > 70 else description,
+        "duplicate_of": None,
     }
 
 
-def triage_issue_with_ai(description: str) -> dict:
-    """Uses the Gemini SDK with retry logic for busy servers."""
+def triage_issue_with_ai(
+    description: str,
+    location: str = "",
+    room: str = "",
+    candidates: Optional[list] = None,
+) -> dict:
+    """Uses Gemini to classify the issue and detect whether it duplicates an open ticket."""
     if not client:
         print("AI Triage Fallback Triggered: GEMINI_API_KEY not configured.")
         return _fallback_triage(description)
 
+    candidates = candidates or []
+    candidate_lines = [
+        {
+            "id": c.get("id"),
+            "room": c.get("room") or "",
+            "category": c.get("category"),
+            "summary": c.get("summary"),
+            "description": (c.get("description") or "")[:160],
+        }
+        for c in candidates[:25]
+    ]
+
+    duplicate_instructions = (
+        f"""
+    Open tickets already at "{location}":
+    {json.dumps(candidate_lines, ensure_ascii=False)}
+
+    For "duplicate_of":
+    - Set to the exact "id" string of an existing open ticket ONLY if this new report describes the SAME specific physical issue/incident (same broken item, same leak, same outage, etc., and compatible room/spot).
+    - Do NOT merge different problems just because they share a building or category (e.g. a broken lock and a bomb threat, or two unrelated issues in different rooms, must NOT be merged).
+    - If it is a distinct issue or you are unsure, set "duplicate_of" to null.
+        """
+        if candidate_lines
+        else '\n    - "duplicate_of": null'
+    )
+
     prompt = f"""
-    Analyze this campus issue report: "{description}"
-    
+    Analyze this campus issue report:
+    - Location: "{location}"
+    - Room/Spot: "{room}"
+    - Description: "{description}"
+
     Return ONLY a raw JSON object with the following keys:
     - "category": Must be one of ["Electrical", "Plumbing and water", "IT and Wi-Fi", "Lab equipment", "Furniture", "Cleanliness", "Civil and structure", "Safety and security", "General"].
     - "dept": The department responsible.
     - "severity": Integer from 1 to 5 (5 is most severe).
     - "safety": Boolean (true if there is an immediate physical hazard or danger, false otherwise).
     - "summary": A concise, one-sentence summary of the issue (max 70 characters).
+    - "duplicate_of": String ticket id or null.{duplicate_instructions}
     """
-    
+
     max_retries = 2
     for attempt in range(max_retries):
         try:
@@ -115,23 +151,23 @@ def triage_issue_with_ai(description: str) -> dict:
                     response_mime_type="application/json",
                 ),
             )
-            
+
             raw_text = response.text.strip()
-            
+
             if raw_text.startswith("```"):
                 raw_text = raw_text.strip("`")
                 if raw_text.startswith("json"):
                     raw_text = raw_text[4:].strip()
-                    
+
             return json.loads(raw_text)
-            
+
         except Exception as e:
             if "503" in str(e) and attempt < max_retries - 1:
                 wait_time = 2 ** attempt
                 print(f"Traffic spike detected. Retrying in {wait_time}s...")
                 time.sleep(wait_time)
                 continue
-                
+
             print(f"AI Triage Fallback Triggered: {e}")
             return _fallback_triage(description)
 
@@ -281,33 +317,40 @@ def create_report(report_in: ReportCreate):
     if not supabase:
         raise HTTPException(status_code=503, detail="Database credentials not configured.")
 
-    # 1. AI Classification
-    ai_data = triage_issue_with_ai(report_in.description)
-    print(f"--> AI Triage Result: {ai_data}")
-    
-    # 2. Duplicate Check: Search for unresolved issues at the same location & category
+    # 1. Fetch open candidate tickets at the same location for AI duplicate matching
+    candidates = []
     try:
         existing = (
             supabase.table("reports")
             .select("*")
             .eq("location", report_in.location)
-            .eq("category", ai_data["category"])
-            .neq("status", "Resolved")
+            .not_.in_("status", ["Resolved", "Verified Closed"])
             .execute()
         )
+        candidates = existing.data or []
     except Exception as e:
-        print(f"Duplicate lookup error: {e}")
-        existing = None
+        print(f"Candidate lookup error: {e}")
+
+    # 2. AI Classification + AI Duplicate Detection
+    ai_data = triage_issue_with_ai(
+        description=report_in.description,
+        location=report_in.location,
+        room=report_in.room or "",
+        candidates=candidates,
+    )
+    print(f"--> AI Triage Result: {ai_data}")
 
     current_time = int(time.time() * 1000)
 
-    # If it's an existing issue, increment report count
-    if existing and existing.data:
-        dup = existing.data[0]
+    # Merge only if Gemini explicitly identified an existing duplicate ticket
+    candidate_map = {c.get("id"): c for c in candidates if c.get("id")}
+    dup_id = ai_data.get("duplicate_of")
+    if dup_id and dup_id in candidate_map:
+        dup = candidate_map[dup_id]
         new_count = dup.get("reports", 1) + 1
         supabase.table("reports").update({"reports": new_count}).eq("id", dup["id"]).execute()
         dup["reports"] = new_count
-        print(f"--> Merged into existing issue {dup['id']}. Total reports: {new_count}")
+        print(f"--> AI merged into existing issue {dup['id']}. Total reports: {new_count}")
 
         if ai_data["safety"] or ai_data["severity"] >= 4:
             priority_str = "CRITICAL" if ai_data["severity"] == 5 else "HIGH"
