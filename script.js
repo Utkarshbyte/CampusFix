@@ -635,9 +635,15 @@ function highlightTicket(id) {
 }
  
 function focusIssue(id) {
-  $('#filter-status').value = 'all';
-  $('#filter-category').value = 'all';
-  renderIssues();
+  if (!document.querySelector(`.ticket[data-id="${id}"]`)) {
+    const r = (reports || []).find((x) => x.id === id);
+    if ($('#filter-status').value !== 'fixed') {
+      $('#filter-status').value = r && r.status === 'Verified Closed' ? 'fixed' : 'open';
+    }
+    $('#filter-category').value = 'all';
+    if ($('#filter-college')) $('#filter-college').value = 'all';
+    renderIssues();
+  }
   highlightTicket(id);
   const m = markers[id];
   if (m && map) {
