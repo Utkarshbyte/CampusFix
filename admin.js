@@ -243,9 +243,17 @@ function renderServiceRows(items) {
 
 async function openSettingsModal() {
   if (!currentCollege) return;
+  const emailNote = $('#settings-email-note');
+  if (emailNote) {
+    emailNote.textContent = currentCollege.email
+      ? `Urgent issues are emailed to ${currentCollege.email}.`
+      : 'Urgent issues automatically email your registered address.';
+  }
   $('#settings-city').value = currentCollege.city || '';
   $('#settings-tg').value = currentCollege.telegram_chat_id || '';
   $('#settings-error').textContent = '';
+  const tgBox = $('#tg-connect-box');
+  if (tgBox) tgBox.hidden = true;
   $('#settings-modal').hidden = false;
 
   try {
@@ -256,7 +264,8 @@ async function openSettingsModal() {
       { name: 'API', ok: h.status === 'ok', detail: h.app || 'FastAPI' },
       { name: 'Database', ok: !!h.db_configured, detail: h.db_configured ? 'Supabase configured' : 'Not configured' },
       { name: 'Gemini AI', ok: !!h.ai_configured, detail: h.ai_configured ? `Model: ${h.ai_model || 'configured'}` : 'Not configured' },
-      { name: 'Telegram', ok: !!h.telegram_configured, detail: h.telegram_configured ? 'Bot token & default chat configured' : 'Env vars missing' },
+      { name: 'Email', ok: !!h.email_configured, detail: h.email_configured ? h.email_provider : 'RESEND_API_KEY or SMTP missing' },
+      { name: 'Telegram', ok: !!h.telegram_configured, detail: h.telegram_configured ? 'Bot token configured' : 'TELEGRAM_BOT_TOKEN missing' },
     ]);
   } catch (err) {
     renderServiceRows([{ name: 'Health Check', ok: false, detail: err.message }]);
@@ -422,10 +431,59 @@ function setupAuthForms() {
     }
   });
 
+  $('#tg-connect-btn')?.addEventListener('click', async () => {
+    const btn = $('#tg-connect-btn');
+    const err = $('#settings-error');
+    err.textContent = '';
+    btn.disabled = true;
+    btn.textContent = 'Preparing...';
+    try {
+      const res = await fetch(`${API_BASE}/api/auth/telegram/connect`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${getToken()}` },
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'Could not start Telegram connect');
+      $('#tg-dm-link').href = data.dm_url;
+      $('#tg-group-link').href = data.group_url;
+      $('#tg-connect-box').hidden = false;
+    } catch (ex) {
+      err.textContent = ex.message;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '1-Click Connect';
+    }
+  });
+
+  $('#tg-verify-btn')?.addEventListener('click', async () => {
+    const btn = $('#tg-verify-btn');
+    const err = $('#settings-error');
+    err.textContent = '';
+    btn.disabled = true;
+    btn.textContent = 'Checking...';
+    try {
+      const res = await fetch(`${API_BASE}/api/auth/telegram/verify`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${getToken()}` },
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'Verification failed');
+      $('#settings-tg').value = data.telegram_chat_id;
+      currentCollege.telegram_chat_id = data.telegram_chat_id;
+      $('#tg-connect-box').hidden = true;
+      toast(`Telegram connected (${data.chat_label})!`);
+    } catch (ex) {
+      err.textContent = ex.message;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Verify & Save';
+    }
+  });
+
   $('#test-services-btn')?.addEventListener('click', async () => {
     const btn = $('#test-services-btn');
     btn.disabled = true;
-    renderServiceRows([{ name: 'Running live checks...', ok: null, detail: 'Testing API, Database, AI, Telegram' }]);
+    renderServiceRows([{ name: 'Running live checks...', ok: null, detail: 'Testing API, Database, AI, Email, Telegram' }]);
     try {
       const res = await fetch(`${API_BASE}/api/health/test`, {
         method: 'POST',
@@ -433,7 +491,7 @@ function setupAuthForms() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || 'Service test failed');
-      const labels = { api: 'API', database: 'Database', ai: 'Gemini AI', telegram: 'Telegram' };
+      const labels = { api: 'API', database: 'Database', ai: 'Gemini AI', email: 'Email', telegram: 'Telegram' };
       const items = Object.entries(data).map(([key, val]) => ({
         name: labels[key] || key,
         ok: !!val.ok,

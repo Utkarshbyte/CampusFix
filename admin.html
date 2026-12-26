@@ -196,14 +196,30 @@
       </div>
 
       <form id="college-settings-form" novalidate>
+        <div class="field">
+          <span class="field-label">Email alerts</span>
+          <p class="muted small" id="settings-email-note">Urgent issues automatically email your registered address.</p>
+        </div>
         <label class="field">
           <span class="field-label">City</span>
           <input type="text" id="settings-city" placeholder="e.g. Tiruchirappalli">
         </label>
-        <label class="field">
-          <span class="field-label">Telegram Chat ID</span>
-          <input type="text" id="settings-tg" placeholder="For urgent alerts">
-        </label>
+        <div class="field">
+          <div class="field-row">
+            <span class="field-label">Telegram alerts</span>
+            <button type="button" class="btn-ghost small" id="tg-connect-btn">1-Click Connect</button>
+          </div>
+          <div id="tg-connect-box" hidden style="padding:12px; border-radius:10px; background:var(--paper); border:1px solid var(--line); margin-bottom:10px;">
+            <p class="small" style="margin-bottom:8px;">1. Open Telegram and tap <strong>Start</strong>:</p>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+              <a class="btn-secondary small" id="tg-dm-link" href="#" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">Connect Personal DM</a>
+              <a class="btn-ghost small" id="tg-group-link" href="#" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">Add to Group</a>
+            </div>
+            <p class="small" style="margin-bottom:8px;">2. After tapping Start, verify to save automatically:</p>
+            <button type="button" class="btn-secondary small" id="tg-verify-btn">Verify &amp; Save</button>
+          </div>
+          <input type="text" id="settings-tg" placeholder="Auto-filled on connect (or paste Chat ID)">
+        </div>
         <p class="form-error" id="settings-error" role="alert"></p>
         <button type="submit" class="btn-primary" id="settings-save-btn">Save settings</button>
       </form>

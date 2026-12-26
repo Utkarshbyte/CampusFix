@@ -29,6 +29,7 @@ except ImportError:
 BASE_DIR = Path(__file__).resolve().parent
 
 from telegram_notifier import send_telegram_alert
+from email_notifier import send_email_alert, is_email_configured, get_email_provider_label
 
 # ==========================================
 # Configuration & Setup
@@ -560,7 +561,9 @@ def health_check():
         "db_configured": supabase is not None,
         "ai_configured": client is not None,
         "ai_model": GEMINI_MODEL,
-        "telegram_configured": bool(os.getenv("TELEGRAM_BOT_TOKEN") and os.getenv("TELEGRAM_CHAT_ID")),
+        "telegram_configured": bool(os.getenv("TELEGRAM_BOT_TOKEN")),
+        "email_configured": is_email_configured(),
+        "email_provider": get_email_provider_label(),
     }
 
 
@@ -611,11 +614,10 @@ def test_services(authorization: Optional[str] = Header(default=None)):
             }
 
     token = os.getenv("TELEGRAM_BOT_TOKEN")
-    chat_id = os.getenv("TELEGRAM_CHAT_ID")
-    if not token or not chat_id:
+    if not token:
         results["telegram"] = {
             "ok": False,
-            "detail": "TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID missing",
+            "detail": "TELEGRAM_BOT_TOKEN missing",
             "latency_ms": 0,
         }
     else:
@@ -643,11 +645,117 @@ def test_services(authorization: Optional[str] = Header(default=None)):
                 "latency_ms": int((time.perf_counter() - t0) * 1000),
             }
 
+    if not is_email_configured():
+        results["email"] = {
+            "ok": False,
+            "detail": "RESEND_API_KEY or SMTP credentials missing",
+            "latency_ms": 0,
+        }
+    else:
+        results["email"] = {
+            "ok": True,
+            "detail": f"{get_email_provider_label()} configured",
+            "latency_ms": 0,
+        }
+
     return results
 
 # ==========================================
 # College Auth & Account Endpoints
 # ==========================================
+
+def _telegram_connect_code(college_id: str, bucket_offset: int = 0) -> str:
+    bucket = int(time.time() // 600) - bucket_offset
+    sig = hmac.new(
+        ADMIN_TOKEN_SECRET.encode(),
+        f"tg:{college_id}:{bucket}".encode(),
+        hashlib.sha256,
+    ).hexdigest()[:16]
+    return f"cf_{sig}"
+
+
+@app.post("/api/auth/telegram/connect")
+def start_telegram_connect(authorization: Optional[str] = Header(default=None)):
+    college = require_college_admin(authorization)
+    token = os.getenv("TELEGRAM_BOT_TOKEN")
+    if not token:
+        raise HTTPException(status_code=503, detail="TELEGRAM_BOT_TOKEN not configured on server.")
+    try:
+        res = requests.get(f"https://api.telegram.org/bot{token}/getMe", timeout=6)
+        data = res.json() if res.ok else {}
+        bot_username = data.get("result", {}).get("username") if data.get("ok") else None
+        if not bot_username:
+            raise HTTPException(status_code=502, detail="Could not look up Telegram bot username.")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=502, detail="Could not reach Telegram API.")
+
+    code = _telegram_connect_code(college["id"], 0)
+    return {
+        "bot_username": bot_username,
+        "code": code,
+        "dm_url": f"https://t.me/{bot_username}?start={code}",
+        "group_url": f"https://t.me/{bot_username}?startgroup={code}",
+    }
+
+
+@app.post("/api/auth/telegram/verify")
+def verify_telegram_connect(authorization: Optional[str] = Header(default=None)):
+    college = require_college_admin(authorization)
+    token = os.getenv("TELEGRAM_BOT_TOKEN")
+    if not token:
+        raise HTTPException(status_code=503, detail="TELEGRAM_BOT_TOKEN not configured on server.")
+
+    valid_codes = {
+        _telegram_connect_code(college["id"], 0),
+        _telegram_connect_code(college["id"], 1),
+    }
+
+    try:
+        res = requests.get(f"https://api.telegram.org/bot{token}/getUpdates", params={"limit": 50}, timeout=8)
+        data = res.json() if res.ok else {}
+        if not res.ok or not data.get("ok"):
+            raise HTTPException(status_code=502, detail="Could not read updates from Telegram.")
+        updates = data.get("result", [])
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=502, detail="Could not reach Telegram API.")
+
+    matched_chat = None
+    for upd in reversed(updates):
+        msg = upd.get("message") or upd.get("channel_post") or {}
+        text = (msg.get("text") or "").strip()
+        if any(code in text for code in valid_codes):
+            matched_chat = msg.get("chat")
+            break
+
+    if not matched_chat or matched_chat.get("id") is None:
+        raise HTTPException(
+            status_code=404,
+            detail="No Start message found yet. Open the Telegram link, tap Start, then click Verify again.",
+        )
+
+    chat_id_str = str(matched_chat["id"])
+    chat_label = matched_chat.get("title") or matched_chat.get("username") or matched_chat.get("first_name") or chat_id_str
+
+    supabase.table("colleges").update({"telegram_chat_id": chat_id_str}).eq("id", college["id"]).execute()
+
+    try:
+        requests.post(
+            f"https://api.telegram.org/bot{token}/sendMessage",
+            json={
+                "chat_id": chat_id_str,
+                "text": f"CampusFix connected! Urgent alerts for {college['name']} will be sent here.",
+            },
+            timeout=5,
+        )
+    except Exception:
+        pass
+
+    return {"ok": True, "telegram_chat_id": chat_id_str, "chat_label": chat_label}
+
 
 @app.post("/api/auth/register")
 def register_college(body: CollegeRegister, request: Request):
@@ -887,7 +995,7 @@ def _resolve_or_create_college(college_id: Optional[str], college_name: Optional
         return None
     if college_id:
         try:
-            res = supabase.table("colleges").select("id, name, telegram_chat_id").eq("id", college_id).execute()
+            res = supabase.table("colleges").select("id, name, email, telegram_chat_id").eq("id", college_id).execute()
             if res.data:
                 return res.data[0]
         except Exception:
@@ -896,7 +1004,7 @@ def _resolve_or_create_college(college_id: Optional[str], college_name: Optional
         name = college_name.strip()
         cid = slugify_college(name)
         try:
-            res = supabase.table("colleges").select("id, name, telegram_chat_id").eq("id", cid).execute()
+            res = supabase.table("colleges").select("id, name, email, telegram_chat_id").eq("id", cid).execute()
             if res.data:
                 return res.data[0]
             created = supabase.table("colleges").insert({
@@ -924,6 +1032,8 @@ def create_report(report_in: ReportCreate, request: Request):
     college = _resolve_or_create_college(report_in.college_id, report_in.college_name)
     resolved_college_id = college["id"] if college else report_in.college_id
     college_chat_id = college.get("telegram_chat_id") if college else None
+    college_email = (college.get("email") if college else None) or os.getenv("ALERT_EMAIL")
+    college_label = college.get("name", "") if college else ""
 
     # 1. Fetch open candidate tickets at the same location (+ college if set)
     candidates = []
@@ -973,14 +1083,24 @@ def create_report(report_in: ReportCreate, request: Request):
         if ai_data["safety"] or ai_data["severity"] >= 4:
             priority_str = "CRITICAL" if ai_data["severity"] == 5 else "HIGH"
             location_label = f"{report_in.location} ({report_in.room})" if report_in.room else report_in.location
+            escalated_prio = f"{priority_str} (Escalated: {new_count} reports)"
             send_telegram_alert(
                 issue_id=dup["id"],
                 category=ai_data["category"],
-                priority=f"{priority_str} (Escalated: {new_count} reports)",
+                priority=escalated_prio,
                 location=location_label,
                 description=ai_data["summary"],
                 photo_b64=validated_photo,
                 chat_id=college_chat_id or None,
+            )
+            send_email_alert(
+                to_email=college_email,
+                issue_id=dup["id"],
+                category=ai_data["category"],
+                priority=escalated_prio,
+                location=location_label,
+                description=ai_data["summary"],
+                college_name=college_label,
             )
         return {"merged": True, "report": dup}
 
@@ -1017,9 +1137,9 @@ def create_report(report_in: ReportCreate, request: Request):
         print(f"Supabase Insert Error: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to save report: {e}")
 
-    # 4. Telegram Alert for High Urgency or Safety Risks
+    # 4. Telegram & Email Alerts for High Urgency or Safety Risks
     if ai_data["safety"] or ai_data["severity"] >= 4:
-        print(f"--> Triggering Telegram alert for {new_id}...")
+        print(f"--> Triggering alerts for {new_id}...")
         priority_str = "CRITICAL" if ai_data["severity"] == 5 else "HIGH"
         location_label = f"{report_in.location} ({report_in.room})" if report_in.room else report_in.location
         send_telegram_alert(
@@ -1031,8 +1151,17 @@ def create_report(report_in: ReportCreate, request: Request):
             photo_b64=validated_photo,
             chat_id=college_chat_id or None,
         )
+        send_email_alert(
+            to_email=college_email,
+            issue_id=new_id,
+            category=ai_data["category"],
+            priority=priority_str,
+            location=location_label,
+            description=ai_data["summary"],
+            college_name=college_label,
+        )
     else:
-        print("--> Normal priority issue. Skipping Telegram alert.")
+        print("--> Normal priority issue. Skipping urgent alerts.")
 
     return {"merged": False, "report": new_report}
 
