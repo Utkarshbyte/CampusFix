@@ -7,18 +7,20 @@ const API_BASE = (window.location.hostname === 'localhost' || window.location.ho
   ? 'http://127.0.0.1:8000'
   : '';
  
-// Map centre (Maharaja Agrasen Institute of Technology, Rohini Sector 22)
-const CAMPUS_CENTER = [28.7196, 77.0662];
+// Default world view when no pins or GPS coordinates are available yet
+const WORLD_VIEW = [20, 0];
+const WORLD_ZOOM = 2;
 
 const LOCATIONS = [
-  { name: 'Academic Block A',  lat: 28.71980, lng: 77.06603, weight: 3 },
-  { name: 'Academic Block B',  lat: 28.71971, lng: 77.06661, weight: 3 },
-  { name: 'Computer Center',   lat: 28.72012, lng: 77.06627, weight: 3 },
-  { name: 'Library',           lat: 28.71997, lng: 77.06652, weight: 2 },
-  { name: 'Workshop and Labs', lat: 28.71945, lng: 77.06751, weight: 3 },
-  { name: 'Canteen',           lat: 28.71973, lng: 77.06572, weight: 1 },
-  { name: 'Hostel',            lat: 28.72034, lng: 77.06613, weight: 2 },
-  { name: 'Parking and Gates', lat: 28.71940, lng: 77.06530, weight: 1 },
+  { name: 'Academic Block A',  weight: 3 },
+  { name: 'Academic Block B',  weight: 3 },
+  { name: 'Computer Center',   weight: 3 },
+  { name: 'Library',           weight: 2 },
+  { name: 'Workshop and Labs', weight: 3 },
+  { name: 'Canteen',           weight: 1 },
+  { name: 'Hostel',            weight: 2 },
+  { name: 'Parking and Gates', weight: 1 },
+  { name: 'Other / Outdoor',   weight: 1 },
 ];
  
 const STATUSES = ['Reported', 'Assigned', 'In progress', 'Resolved'];
@@ -121,6 +123,10 @@ function showView(name) {
   }
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('is-active', v.id === 'view-' + name));
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('is-active', t.dataset.view === name));
+  if (name === 'report') {
+    initReportMap();
+    setTimeout(() => reportMap && reportMap.invalidateSize(), 50);
+  }
   if (name === 'issues') {
     initMap();
     if (map) map.invalidateSize();
@@ -143,7 +149,91 @@ document.querySelector('.brand').addEventListener('click', (e) => {
 });
 /* ---------- 4b. REPORT FORM ---------- */
 let photoData = null;
- 
+let reportMap = null;
+let reportPin = null;
+let selectedLat = null;
+let selectedLng = null;
+let userCoords = null;
+
+function requestUserCoords(options = { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }) {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) {
+      reject(new Error('Geolocation is not supported by your browser.'));
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const coords = [pos.coords.latitude, pos.coords.longitude];
+        userCoords = coords;
+        resolve(coords);
+      },
+      (err) => {
+        const msg = err.code === 1
+          ? 'Location permission denied.'
+          : err.code === 3
+            ? 'Location request timed out.'
+            : 'Could not determine your location.';
+        reject(new Error(msg));
+      },
+      options
+    );
+  });
+}
+
+function updatePinReadout() {
+  const el = $('#pin-readout');
+  if (!el) return;
+  if (selectedLat !== null && selectedLng !== null) {
+    el.textContent = `Pin dropped at ${selectedLat.toFixed(5)}, ${selectedLng.toFixed(5)}`;
+    el.classList.add('has-pin');
+  } else {
+    el.textContent = 'Tap the map or use GPS to drop a pin';
+    el.classList.remove('has-pin');
+  }
+}
+
+function setReportPin(lat, lng, { center = false, zoom = 16 } = {}) {
+  selectedLat = Number(lat);
+  selectedLng = Number(lng);
+  updatePinReadout();
+  if (!reportMap || typeof L === 'undefined') return;
+
+  const latlng = [selectedLat, selectedLng];
+  if (!reportPin) {
+    const icon = L.divIcon({
+      className: '',
+      iconSize: [30, 30],
+      iconAnchor: [15, 30],
+      html: '<span class="pin pin-report"><i></i></span>',
+    });
+    reportPin = L.marker(latlng, { icon, draggable: true }).addTo(reportMap);
+    reportPin.on('dragend', () => {
+      const pos = reportPin.getLatLng();
+      selectedLat = pos.lat;
+      selectedLng = pos.lng;
+      updatePinReadout();
+    });
+  } else {
+    reportPin.setLatLng(latlng);
+  }
+
+  if (center) {
+    reportMap.setView(latlng, Math.max(reportMap.getZoom(), zoom));
+  }
+}
+
+function initReportMap() {
+  if (reportMap || typeof L === 'undefined' || !$('#report-map')) return;
+  reportMap = L.map('report-map').setView(WORLD_VIEW, WORLD_ZOOM);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '&copy; OpenStreetMap contributors',
+  }).addTo(reportMap);
+  reportMap.on('click', (e) => {
+    setReportPin(e.latlng.lat, e.latlng.lng);
+  });
+}
+
 function setupForm() {
   $('#location').innerHTML = '<option value="">Choose a place</option>' +
     LOCATIONS.map((l) => `<option>${esc(l.name)}</option>`).join('');
@@ -175,6 +265,25 @@ function setupForm() {
       };
     };
     reader.readAsDataURL(file);
+  });
+
+  initReportMap();
+  updatePinReadout();
+
+  const useLocBtn = $('#use-location-btn');
+  useLocBtn?.addEventListener('click', async () => {
+    useLocBtn.disabled = true;
+    useLocBtn.textContent = 'Locating...';
+    try {
+      const [lat, lng] = await requestUserCoords();
+      initReportMap();
+      setReportPin(lat, lng, { center: true, zoom: 17 });
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      useLocBtn.disabled = false;
+      useLocBtn.textContent = 'Use my location';
+    }
   });
  
   setupVoice();
@@ -221,17 +330,24 @@ async function onSubmit(e) {
   box.hidden = false;
   box.innerHTML = '<div class="thinking"><div class="spinner"></div><span>AI is sorting your report...</span></div>';
  
-  const outcome = await createReport({ description, location, room, photo: photoData });
+  const outcome = await createReport({
+    description,
+    location,
+    room,
+    photo: photoData,
+    lat: selectedLat,
+    lng: selectedLng,
+  });
   showResult(outcome);
 }
  
-async function createReport({ description, location, room, photo }) {
+async function createReport({ description, location, room, photo, lat, lng }) {
   if (!USE_MOCK) {
     try {
       const res = await fetch(`${API_BASE}/api/reports`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ description, location, room, photo }),
+        body: JSON.stringify({ description, location, room, photo, lat, lng }),
       });
       if (!res.ok) throw new Error('Bad response');
       const data = await res.json();
@@ -269,6 +385,17 @@ function showResult({ merged, report: r }) {
 function resetForm() {
   $('#report-form').reset();
   photoData = null;
+  selectedLat = null;
+  selectedLng = null;
+  if (reportPin && reportMap) {
+    reportMap.removeLayer(reportPin);
+    reportPin = null;
+  }
+  if (reportMap) {
+    reportMap.setView(WORLD_VIEW, WORLD_ZOOM);
+    setTimeout(() => reportMap.invalidateSize(), 50);
+  }
+  updatePinReadout();
   $('#photo-preview').hidden = true;
   $('#drop-empty').hidden = false;
   $('#result').hidden = true;
@@ -279,24 +406,41 @@ function resetForm() {
 let map = null;
 let markerLayer = null;
 const markers = {};
+let triedIssuesGeo = false;
+
+function getReportCoords(r) {
+  if (r.lat === null || r.lat === undefined || r.lat === '') return null;
+  if (r.lng === null || r.lng === undefined || r.lng === '') return null;
+  const lat = Number(r.lat);
+  const lng = Number(r.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+  return [lat, lng];
+}
  
 function initMap() {
   if (map || typeof L === 'undefined') return;
-  map = L.map('map').setView(CAMPUS_CENTER, 17);
+  map = L.map('map').setView(userCoords || WORLD_VIEW, userCoords ? 15 : WORLD_ZOOM);
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19, attribution: '&copy; OpenStreetMap contributors',
   }).addTo(map);
-  markerLayer = L.layerGroup().addTo(map);
+  markerLayer = L.featureGroup().addTo(map);
 }
- 
-function position(r) {
-  const target = String(r.location || '').trim().toLowerCase();
-  const loc = LOCATIONS.find((l) => l.name.toLowerCase() === target);
-  const baseLat = loc ? loc.lat : CAMPUS_CENTER[0];
-  const baseLng = loc ? loc.lng : CAMPUS_CENTER[1];
-  const n = parseInt(String(r.id).replace(/\D/g, ''), 10) || 0;
-  const jitter = ((n % 5) - 2) * 0.00002;
-  return [baseLat + jitter, baseLng - jitter];
+
+function fitAllPins({ quiet = false } = {}) {
+  if (!map || !markerLayer) return false;
+  const layers = markerLayer.getLayers();
+  if (layers.length) {
+    map.fitBounds(markerLayer.getBounds(), { padding: [40, 40], maxZoom: 17 });
+    return true;
+  }
+  if (userCoords) {
+    map.setView(userCoords, 15);
+  } else {
+    map.setView(WORLD_VIEW, WORLD_ZOOM);
+  }
+  if (!quiet) toast('No pinned issues to fit.');
+  return false;
 }
  
 function visibleReports() {
@@ -311,6 +455,7 @@ function visibleReports() {
 function ticketCard(r) {
   const p = priority(r), lv = level(p);
   const created = getCreatedAt(r);
+  const hasPin = Boolean(getReportCoords(r));
   return `
   <article class="ticket ${lv === 'critical' && r.status !== 'Resolved' ? 'is-critical' : ''}" data-id="${esc(r.id)}" tabindex="0">
     <div class="ticket-top"><span class="ticket-id">${esc(r.id)}</span>${badge(p, lv)}</div>
@@ -323,6 +468,7 @@ function ticketCard(r) {
     <div class="ticket-foot" style="justify-content: space-between; width: 100%;">
       <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
         <span class="chip status-${slug(r.status)}">${esc(r.status)}</span>
+        ${!hasPin ? '<span class="chip">No map pin</span>' : ''}
         ${r.reports > 1 ? `<span>${r.reports} reports</span>` : ''}
         <span>${timeAgo(created)}</span>
       </div>
@@ -345,17 +491,37 @@ function renderIssues() {
   markerLayer.clearLayers();
   Object.keys(markers).forEach((k) => delete markers[k]);
   list.forEach((r) => {
+    const coords = getReportCoords(r);
+    if (!coords) return;
     const p = priority(r), lv = level(p);
     const icon = L.divIcon({
       className: '', iconSize: [30, 30], iconAnchor: [15, 30], popupAnchor: [0, -28],
       html: `<span class="pin pin-${lv}"><i>${p}</i></span>`,
     });
-    const m = L.marker(position(r), { icon })
-      .bindPopup(`<strong>${esc(r.summary)}</strong><br>${esc(r.location)}<br>${esc(r.status)}`)
+    const m = L.marker(coords, { icon })
+      .bindPopup(`<strong>${esc(r.summary)}</strong><br>${esc(r.location)}${r.room ? ', ' + esc(r.room) : ''}<br>${esc(r.status)}`)
       .addTo(markerLayer);
     m.on('click', () => highlightTicket(r.id));
     markers[r.id] = m;
   });
+
+  if (markerLayer.getLayers().length > 0) {
+    fitAllPins({ quiet: true });
+  } else if (userCoords && map) {
+    map.setView(userCoords, 15);
+  } else if (map) {
+    map.setView(WORLD_VIEW, WORLD_ZOOM);
+    if (!triedIssuesGeo && navigator.geolocation) {
+      triedIssuesGeo = true;
+      requestUserCoords({ enableHighAccuracy: false, timeout: 6000, maximumAge: 120000 })
+        .then((coords) => {
+          if (map && markerLayer && markerLayer.getLayers().length === 0) {
+            map.setView(coords, 15);
+          }
+        })
+        .catch(() => {});
+    }
+  }
 }
  
 function highlightTicket(id) {
@@ -370,7 +536,12 @@ function focusIssue(id) {
   renderIssues();
   highlightTicket(id);
   const m = markers[id];
-  if (m && map) { map.flyTo(m.getLatLng(), 18, { duration: 0.8 }); m.openPopup(); }
+  if (m && map) {
+    map.flyTo(m.getLatLng(), 17, { duration: 0.8 });
+    m.openPopup();
+  } else {
+    toast('This older report has no map pin.');
+  }
 }
  
 function setupIssues() {
@@ -379,6 +550,23 @@ function setupIssues() {
   
   $('#filter-status').addEventListener('change', renderIssues);
   $('#filter-category').addEventListener('change', renderIssues);
+
+  $('#fit-pins-btn')?.addEventListener('click', () => fitAllPins());
+  const myLocBtn = $('#my-loc-btn');
+  myLocBtn?.addEventListener('click', async () => {
+    myLocBtn.disabled = true;
+    myLocBtn.textContent = 'Locating...';
+    try {
+      const coords = await requestUserCoords();
+      initMap();
+      if (map) map.flyTo(coords, 16, { duration: 0.8 });
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      myLocBtn.disabled = false;
+      myLocBtn.textContent = 'My location';
+    }
+  });
  
   const list = $('#ticket-list');
   list.addEventListener('click', async (e) => { 

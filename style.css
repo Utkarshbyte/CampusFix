@@ -150,6 +150,17 @@ input[type=text]:focus, select:focus, textarea:focus { border-color: var(--ink);
 }
 .btn-ghost:hover { background: var(--ink); color: #fff; }
 .btn-ghost.is-listening { background: var(--alert); border-color: var(--alert); color: #fff; }
+.btn-ghost:disabled { opacity: .6; cursor: wait; }
+
+.report-map-wrap {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--paper);
+}
+#report-map { width: 100%; height: 240px; }
+.map-readout { margin-top: 6px; font-variant-numeric: tabular-nums; }
+.map-readout.has-pin { color: var(--ink); font-weight: 500; }
 
 .btn-primary {
   width: 100%;
@@ -191,8 +202,22 @@ input[type=text]:focus, select:focus, textarea:focus { border-color: var(--ink);
 /* ---------- issues view ---------- */
 .issues-grid { display: grid; grid-template-columns: 400px 1fr; gap: 20px; height: calc(100vh - 210px); min-height: 520px; }
 .ticket-list { overflow-y: auto; display: grid; gap: 12px; align-content: start; padding-right: 6px; }
-.map-wrap { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.map-wrap { position: relative; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--paper); }
 #map { width: 100%; height: 100%; }
+.map-controls {
+  position: absolute; top: 12px; right: 12px; z-index: 450;
+  display: flex; gap: 8px; flex-wrap: wrap;
+}
+.map-btn {
+  background: var(--card); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 8px;
+  padding: 7px 12px; font-size: 0.85rem; font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(15, 27, 45, 0.14);
+  transition: border-color .15s, background .15s;
+}
+.map-btn:hover { border-color: var(--ink); background: var(--paper); }
+.map-btn:disabled { opacity: .6; cursor: wait; }
 
 .ticket {
   position: relative;
@@ -244,6 +269,8 @@ input[type=text]:focus, select:focus, textarea:focus { border-color: var(--ink);
 .pin-high { background: var(--signal); color: var(--ink); }
 .pin-medium { background: #8fb2ee; color: var(--ink); }
 .pin-low { background: #8fd6b5; color: var(--ink); }
+.pin-report { background: var(--signal); color: var(--ink); box-shadow: 0 4px 10px rgba(15, 27, 45, 0.25); }
+.pin-report > i { width: 8px; height: 8px; border-radius: 50%; background: var(--ink); display: block; }
 .leaflet-popup-content { font-family: var(--font-body); }
 .leaflet-popup-content strong { font-family: var(--font-head); }
 
@@ -369,8 +396,11 @@ td select { width: auto; padding: 6px 8px; background: var(--card); }
 :root[data-theme="dark"] .badge-high,
 :root[data-theme="dark"] .pin-high,
 :root[data-theme="dark"] .pin-medium,
-:root[data-theme="dark"] .pin-low { color: #0b121e; }
+:root[data-theme="dark"] .pin-low,
+:root[data-theme="dark"] .pin-report { color: #0b121e; }
 :root[data-theme="dark"] .pin { border-color: #0b121e; }
+:root[data-theme="dark"] .pin-report > i { background: #0b121e; }
+:root[data-theme="dark"] .map-btn { box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45); }
 :root[data-theme="dark"] .btn-ghost:hover { background: var(--ink); color: #0b121e; }
 :root[data-theme="dark"] .result-note { background: rgba(255, 194, 26, 0.14); color: var(--ink); }
 :root[data-theme="dark"] .status-reported { background: #19263c; }
@@ -405,6 +435,9 @@ td select { width: auto; padding: 6px 8px; background: var(--card); }
   .two { grid-template-columns: 1fr; }
   .panel { padding: 20px; }
   .bar-row { grid-template-columns: 110px 1fr 24px; }
+  #report-map { height: 210px; }
+  .map-controls { top: 10px; right: 10px; gap: 6px; }
+  .map-btn { padding: 6px 10px; font-size: 0.8rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; scroll-behavior: auto !important; }

@@ -106,7 +106,18 @@
                 <input type="text" id="room" placeholder="Room 204, 2nd floor">
               </label>
             </div>
- 
+
+            <div class="field">
+              <div class="field-row">
+                <span class="field-label">Pin on map (optional)</span>
+                <button type="button" class="btn-ghost" id="use-location-btn">Use my location</button>
+              </div>
+              <div class="report-map-wrap">
+                <div id="report-map" role="region" aria-label="Pick issue location on map"></div>
+              </div>
+              <p class="map-readout muted small" id="pin-readout">Tap the map or use GPS to drop a pin</p>
+            </div>
+
             <p class="form-error" id="form-error" role="alert" aria-live="polite"></p>
             <button type="submit" class="btn-primary" id="submit-btn">Send report</button>
           </form>
@@ -136,7 +147,13 @@
       </div>
       <div class="issues-grid">
         <div class="ticket-list" id="ticket-list"></div>
-        <div class="map-wrap"><div id="map" role="region" aria-label="Map of reported issues"></div></div>
+        <div class="map-wrap">
+          <div class="map-controls" role="group" aria-label="Map controls">
+            <button type="button" class="map-btn" id="fit-pins-btn">Fit all pins</button>
+            <button type="button" class="map-btn" id="my-loc-btn">My location</button>
+          </div>
+          <div id="map" role="region" aria-label="Map of reported issues"></div>
+        </div>
       </div>
     </section>
  

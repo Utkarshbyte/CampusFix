@@ -68,6 +68,8 @@ class ReportCreate(BaseModel):
     description: str
     location: str
     room: Optional[str] = ""
+    lat: Optional[float] = None
+    lng: Optional[float] = None
     photo: Optional[str] = None
 
 class ReportStatusUpdate(BaseModel):
@@ -376,6 +378,8 @@ def create_report(report_in: ReportCreate):
         "safety": ai_data["safety"],
         "location": report_in.location,
         "room": report_in.room,
+        "lat": report_in.lat,
+        "lng": report_in.lng,
         "reports": 1,
         "verifications": 0,
         "status": "Reported",
@@ -389,8 +393,20 @@ def create_report(report_in: ReportCreate):
         supabase.table("reports").insert(new_report).execute()
         print(f"--> Saved new ticket {new_id} to Supabase")
     except Exception as e:
-        print(f"Supabase Insert Error: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to save report: {e}")
+        err_lower = str(e).lower()
+        if "pgrst204" in err_lower or "lat" in err_lower or "lng" in err_lower:
+            print(f"Supabase Insert Warning (retrying without lat/lng): {e}")
+            fallback_report = {k: v for k, v in new_report.items() if k not in ("lat", "lng")}
+            try:
+                supabase.table("reports").insert(fallback_report).execute()
+                new_report = fallback_report
+                print(f"--> Saved new ticket {new_id} to Supabase (without lat/lng)")
+            except Exception as retry_err:
+                print(f"Supabase Insert Error: {retry_err}")
+                raise HTTPException(status_code=500, detail=f"Failed to save report: {retry_err}")
+        else:
+            print(f"Supabase Insert Error: {e}")
+            raise HTTPException(status_code=500, detail=f"Failed to save report: {e}")
 
     # 4. Telegram Alert for High Urgency or Safety Risks
     if ai_data["safety"] or ai_data["severity"] >= 4:
