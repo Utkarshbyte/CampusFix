@@ -364,6 +364,13 @@ td select { width: auto; padding: 6px 8px; background: var(--card); }
 :root[data-theme="dark"] .drop:hover { background: #17243a; }
 :root[data-theme="dark"] .btn-primary { background: var(--signal); color: #0b121e; }
 :root[data-theme="dark"] .btn-primary:hover { background: #ffd04d; }
+:root[data-theme="dark"] .btn-secondary { background: var(--signal); color: #0b121e; }
+:root[data-theme="dark"] .steps li::before { color: #0b121e; border-color: #0b121e; }
+:root[data-theme="dark"] .badge-high,
+:root[data-theme="dark"] .pin-high,
+:root[data-theme="dark"] .pin-medium,
+:root[data-theme="dark"] .pin-low { color: #0b121e; }
+:root[data-theme="dark"] .pin { border-color: #0b121e; }
 :root[data-theme="dark"] .btn-ghost:hover { background: var(--ink); color: #0b121e; }
 :root[data-theme="dark"] .result-note { background: rgba(255, 194, 26, 0.14); color: var(--ink); }
 :root[data-theme="dark"] .status-reported { background: #19263c; }
