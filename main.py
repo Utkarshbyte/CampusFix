@@ -365,18 +365,24 @@ def _compute_college_stats(college_reports: list, now_ms: Optional[int] = None) 
 
 
 def _safe_insert_report(new_report: dict) -> dict:
-    try:
-        supabase.table("reports").insert(new_report).execute()
-        return new_report
-    except Exception as e:
-        err_lower = str(e).lower()
-        optional_cols = ("lat", "lng", "college_id", "flag_count", "sla_hours")
-        if "pgrst204" in err_lower or any(col in err_lower for col in optional_cols):
-            print(f"Supabase Insert Warning (retrying with core columns): {e}")
-            core = {k: v for k, v in new_report.items() if k not in optional_cols}
-            supabase.table("reports").insert(core).execute()
-            return core
-        raise
+    payload = dict(new_report)
+    optional_cols = ("college_id", "flag_count", "sla_hours", "lat", "lng")
+    for _ in range(len(optional_cols) + 1):
+        try:
+            supabase.table("reports").insert(payload).execute()
+            return payload
+        except Exception as e:
+            err_lower = str(e).lower()
+            missing = [col for col in optional_cols if col in payload and f"'{col}'" in err_lower]
+            if not missing and "pgrst204" in err_lower:
+                missing = [col for col in optional_cols if col in payload and col in err_lower]
+            if missing:
+                print(f"Supabase Insert Warning (dropping missing column {missing}): {e}")
+                for col in missing:
+                    payload.pop(col, None)
+                continue
+            raise
+    return payload
 
 # ==========================================
 # Static Frontend Routes
@@ -828,7 +834,13 @@ def create_report(report_in: ReportCreate):
     if dup_id and dup_id in candidate_map:
         dup = candidate_map[dup_id]
         new_count = dup.get("reports", 1) + 1
-        supabase.table("reports").update({"reports": new_count}).eq("id", dup["id"]).execute()
+        dup_update = {"reports": new_count}
+        if (dup.get("lat") is None or dup.get("lng") is None) and report_in.lat is not None and report_in.lng is not None:
+            dup_update["lat"] = report_in.lat
+            dup_update["lng"] = report_in.lng
+            dup["lat"] = report_in.lat
+            dup["lng"] = report_in.lng
+        supabase.table("reports").update(dup_update).eq("id", dup["id"]).execute()
         dup["reports"] = new_count
         print(f"--> AI merged into existing issue {dup['id']}. Total reports: {new_count}")
 
