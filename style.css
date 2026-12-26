@@ -152,6 +152,8 @@ input[type=text]:focus, select:focus, textarea:focus { border-color: var(--ink);
 .btn-ghost.is-listening { background: var(--alert); border-color: var(--alert); color: #fff; }
 .btn-ghost:disabled { opacity: .6; cursor: wait; }
 
+.map-search { display: flex; gap: 8px; margin-bottom: 8px; }
+.map-search input { flex: 1; padding: 9px 12px; }
 .report-map-wrap {
   border: 1px solid var(--line);
   border-radius: 10px;

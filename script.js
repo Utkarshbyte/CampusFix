@@ -165,47 +165,34 @@ function _getPosition(options) {
   });
 }
 
-async function requestUserCoords({ silent = false } = {}) {
-  if (navigator.geolocation) {
-    // 1. Try high-accuracy GPS (fast on phones)
-    try {
-      const coords = await _getPosition({ enableHighAccuracy: true, timeout: 5000, maximumAge: 120000 });
-      userCoords = coords;
-      return coords;
-    } catch (err) {
-      if (err && err.code === 1) {
-        throw new Error('Location permission denied.');
-      }
-    }
+async function requestUserCoords() {
+  if (!navigator.geolocation) {
+    throw new Error('Geolocation not supported — search your campus or tap the map.');
+  }
 
-    // 2. Fall back to Wi-Fi / network geolocation (works on laptops & indoors)
-    try {
-      const coords = await _getPosition({ enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 });
-      userCoords = coords;
-      return coords;
-    } catch (err) {
-      if (err && err.code === 1) {
-        throw new Error('Location permission denied.');
-      }
+  // 1. Try high-accuracy GPS (fast on phones)
+  try {
+    const coords = await _getPosition({ enableHighAccuracy: true, timeout: 5000, maximumAge: 120000 });
+    userCoords = coords;
+    return coords;
+  } catch (err) {
+    if (err && err.code === 1) {
+      throw new Error('Location permission denied.');
     }
   }
 
-  // 3. Final fallback: approximate city/area via IP so desktop users without OS location still get centered
+  // 2. Fall back to Wi-Fi / network geolocation (no inaccurate IP guessing)
   try {
-    const res = await fetch('https://get.geojs.io/v1/ip/geo.json', { signal: AbortSignal.timeout(4000) });
-    if (res.ok) {
-      const data = await res.json();
-      const lat = Number(data.latitude);
-      const lng = Number(data.longitude);
-      if (Number.isFinite(lat) && Number.isFinite(lng)) {
-        userCoords = [lat, lng];
-        if (!silent) toast('Using approximate area — drag the pin to adjust.');
-        return userCoords;
-      }
+    const coords = await _getPosition({ enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 });
+    userCoords = coords;
+    return coords;
+  } catch (err) {
+    if (err && err.code === 1) {
+      throw new Error('Location permission denied.');
     }
-  } catch (_) {}
+  }
 
-  throw new Error('Could not determine your location. Tap the map to drop a pin manually.');
+  throw new Error('Location unavailable on this device — search your campus or tap the map.');
 }
 
 function updatePinReadout() {
@@ -314,6 +301,40 @@ function setupForm() {
     }
   });
  
+  const searchInput = $('#map-search-input');
+  const searchBtn = $('#map-search-btn');
+  async function searchPlace() {
+    const q = searchInput.value.trim();
+    if (!q) return;
+    searchBtn.disabled = true;
+    searchBtn.textContent = '...';
+    try {
+      const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`);
+      if (!res.ok) throw new Error('Search failed');
+      const items = await res.json();
+      if (!items.length) {
+        toast('Place not found. Try a broader name.');
+        return;
+      }
+      const lat = Number(items[0].lat);
+      const lng = Number(items[0].lon);
+      initReportMap();
+      if (reportMap) {
+        reportMap.setView([lat, lng], 16);
+        toast('Found! Tap the map to drop your exact pin.');
+      }
+    } catch (err) {
+      toast('Could not search right now.');
+    } finally {
+      searchBtn.disabled = false;
+      searchBtn.textContent = 'Find';
+    }
+  }
+  searchBtn.addEventListener('click', searchPlace);
+  searchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); searchPlace(); }
+  });
+
   setupVoice();
   $('#report-form').addEventListener('submit', onSubmit);
 }
@@ -541,7 +562,7 @@ function renderIssues() {
     map.setView(WORLD_VIEW, WORLD_ZOOM);
     if (!triedIssuesGeo && navigator.geolocation) {
       triedIssuesGeo = true;
-      requestUserCoords({ silent: true })
+      requestUserCoords()
         .then((coords) => {
           if (map && markerLayer && markerLayer.getLayers().length === 0) {
             map.setView(coords, 15);

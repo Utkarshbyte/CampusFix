@@ -112,10 +112,14 @@
                 <span class="field-label">Pin on map (optional)</span>
                 <button type="button" class="btn-ghost" id="use-location-btn">Use my location</button>
               </div>
+              <div class="map-search">
+                <input type="text" id="map-search-input" placeholder="Search campus, street, or city...">
+                <button type="button" class="btn-ghost" id="map-search-btn">Find</button>
+              </div>
               <div class="report-map-wrap">
                 <div id="report-map" role="region" aria-label="Pick issue location on map"></div>
               </div>
-              <p class="map-readout muted small" id="pin-readout">Tap the map or use GPS to drop a pin</p>
+              <p class="map-readout muted small" id="pin-readout">Search your campus or tap the map to drop a pin</p>
             </div>
 
             <p class="form-error" id="form-error" role="alert" aria-live="polite"></p>
