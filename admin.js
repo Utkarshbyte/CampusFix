@@ -131,7 +131,7 @@ function renderAdminDashboard(profile) {
   $('#stats').innerHTML = `
     <div class="stat"><span class="stat-num">${open.length}</span><span class="stat-label">Open issues</span></div>
     <div class="stat ${critical.length ? 'is-alert' : ''}"><span class="stat-num">${critical.length}</span><span class="stat-label">Critical right now</span></div>
-    <div class="stat"><span class="stat-num">${avg ? avg.toFixed(1) + ' h' : '—'}</span><span class="stat-label">Average time to fix</span></div>
+    <div class="stat"><span class="stat-num">${avg ? avg.toFixed(1) + ' h' : '-'}</span><span class="stat-label">Average time to fix</span></div>
     <div class="stat"><span class="stat-num">${stats ? stats.points : 0}</span><span class="stat-label">Leaderboard points</span></div>`;
 
   const counts = {};
@@ -287,7 +287,7 @@ function setupAuthForms() {
         const d = await res.json().catch(() => ({}));
         throw new Error(d.detail || 'Update failed');
       }
-      toast(status === 'Resolved' ? `${id} marked Resolved — sent to students to confirm` : `${id} updated to ${status}`);
+      toast(status === 'Resolved' ? `${id} marked Resolved, sent to students to confirm` : `${id} updated to ${status}`);
       await loadCollegeQueue();
     } catch (err) {
       toast(err.message);

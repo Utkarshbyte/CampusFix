@@ -36,7 +36,7 @@
         <div class="hero-copy">
           <p class="eyebrow">Public campus accountability</p>
           <h1>Broken campus. Fixed on the record.</h1>
-          <p class="lede">Students drop a pin and report broken infrastructure in seconds. College authorities fix it from their own queue. Tickets only close when students confirm—and every college’s speed is ranked publicly.</p>
+          <p class="lede">Students drop a pin and report broken infrastructure in seconds. College authorities fix it from their own queue. Tickets only close when students confirm, and every college’s speed is ranked publicly.</p>
 
           <!-- 2 Prominent Portal Tabs right in front -->
           <div class="portal-switch" role="tablist" aria-label="Choose your side">
@@ -131,7 +131,7 @@
       <div class="container">
         <div class="section-head">
           <p class="eyebrow">How it works</p>
-          <h2>From broken pipe to verified fix—with zero fake closures.</h2>
+          <h2>From broken pipe to verified fix, with zero fake closures.</h2>
           <p class="lede">Every step leaves a timestamped trail so students, maintenance teams, and the public see the exact same truth.</p>
         </div>
 
@@ -144,7 +144,7 @@
           <article class="flow-card">
             <span class="step-num">02</span>
             <h3>AI triages &amp; alerts</h3>
-            <p>Gemini classifies the department, severity (1–5), safety risk, and merges true duplicates—alerting the college’s Telegram immediately.</p>
+            <p>Gemini classifies the department, severity (1–5), safety risk, and merges true duplicates, alerting the college’s Telegram immediately.</p>
           </article>
           <article class="flow-card">
             <span class="step-num">03</span>
@@ -265,9 +265,10 @@
     <div class="container footer-inner">
       <div class="brand"><span class="brand-mark" aria-hidden="true"></span>CampusFix</div>
       <div class="footer-links">
-        <a href="/student">Student Portal</a>
-        <a href="/student#leaderboard">Leaderboard</a>
-        <a href="/admin">College Admin</a>
+        <a href="https://github.com/Utkarshbyte/CampusFix" target="_blank" rel="noopener noreferrer">GitHub Repo</a>
+        <a href="https://github.com/utkarshbyte" target="_blank" rel="noopener noreferrer">github.com/utkarshbyte</a>
+        <a href="https://github.com/ashkits2007" target="_blank" rel="noopener noreferrer">github.com/ashkits2007</a>
+        <a href="https://github.com/oorewaxshashwat" target="_blank" rel="noopener noreferrer">github.com/oorewaxshashwat</a>
       </div>
     </div>
   </footer>
@@ -323,9 +324,9 @@
               </a>
             </td>
             <td><span class="pill pill-accent">${c.points} pts</span></td>
-            <td>${c.verified_count ? `${c.on_time_rate}%` : '—'}</td>
+            <td>${c.verified_count ? `${c.on_time_rate}%` : '-'}</td>
             <td>${c.verified_count} / ${c.total_reports}</td>
-            <td>${c.avg_fix_hours !== null ? `${c.avg_fix_hours} h` : '—'}</td>
+            <td>${c.avg_fix_hours !== null ? `${c.avg_fix_hours} h` : '-'}</td>
           </tr>
         `).join('');
       } catch (e) {

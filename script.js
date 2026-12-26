@@ -167,7 +167,7 @@ function _getPosition(options) {
 
 async function requestUserCoords() {
   if (!navigator.geolocation) {
-    throw new Error('Geolocation not supported — search your campus or tap the map.');
+    throw new Error('Geolocation not supported. Search your campus or tap the map.');
   }
 
   // 1. Try high-accuracy GPS (fast on phones)
@@ -192,7 +192,7 @@ async function requestUserCoords() {
     }
   }
 
-  throw new Error('Location unavailable on this device — search your campus or tap the map.');
+  throw new Error('Location unavailable on this device. Search your campus or tap the map.');
 }
 
 function updatePinReadout() {
@@ -694,7 +694,7 @@ function setupIssues() {
       e.target.disabled = true; e.target.textContent = "...";
       try {
         await fetch(`${API_BASE}/api/reports/${e.target.dataset.id}/flag`, { method: 'POST' });
-        toast('Reopened — marked as not fixed yet.'); await loadReports(); renderIssues();
+        toast('Reopened: marked as not fixed yet.'); await loadReports(); renderIssues();
       } catch (err) { toast('Error reopening issue.'); }
       return;
     }
@@ -726,9 +726,9 @@ async function renderLeaderboard() {
           ${!c.claimed ? ' <span class="chip">Unclaimed</span>' : ''}
         </td>
         <td><span class="badge badge-medium"><b>${c.points}</b> pts</span></td>
-        <td>${c.verified_count ? `${c.on_time_rate}%` : '—'}</td>
+        <td>${c.verified_count ? `${c.on_time_rate}%` : '-'}</td>
         <td>${c.verified_count} / ${c.total_reports}</td>
-        <td>${c.avg_fix_hours !== null ? `${c.avg_fix_hours} h` : '—'}</td>
+        <td>${c.avg_fix_hours !== null ? `${c.avg_fix_hours} h` : '-'}</td>
         <td>${c.flag_count ? `<span class="chip overdue">${c.flag_count}</span>` : '0'}</td>
       </tr>
     `).join('');
@@ -764,8 +764,8 @@ async function openCollegeProfile(collegeId) {
     body.innerHTML = `
       <div class="profile-stats">
         <div class="profile-stat"><b>${s.points}</b><span>Points</span></div>
-        <div class="profile-stat"><b>${s.verified_count ? s.on_time_rate + '%' : '—'}</b><span>SLA Obedience</span></div>
-        <div class="profile-stat"><b>${s.avg_fix_hours !== null ? s.avg_fix_hours + ' h' : '—'}</b><span>Avg Fix Time</span></div>
+        <div class="profile-stat"><b>${s.verified_count ? s.on_time_rate + '%' : '-'}</b><span>SLA Obedience</span></div>
+        <div class="profile-stat"><b>${s.avg_fix_hours !== null ? s.avg_fix_hours + ' h' : '-'}</b><span>Avg Fix Time</span></div>
         <div class="profile-stat"><b>${s.flag_count}</b><span>Not-Fixed Flags</span></div>
       </div>
 
@@ -782,8 +782,8 @@ async function openCollegeProfile(collegeId) {
                   <td>${sevLabels[row.severity] || 'Severity ' + row.severity}</td>
                   <td>${row.total}</td>
                   <td>${row.verified}</td>
-                  <td>${row.on_time_rate !== null ? row.on_time_rate + '%' : '—'}</td>
-                  <td>${row.avg_fix_hours !== null ? row.avg_fix_hours + ' h' : '—'}</td>
+                  <td>${row.on_time_rate !== null ? row.on_time_rate + '%' : '-'}</td>
+                  <td>${row.avg_fix_hours !== null ? row.avg_fix_hours + ' h' : '-'}</td>
                 </tr>
               `).join('')}
             </tbody>
