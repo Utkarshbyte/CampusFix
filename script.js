@@ -497,8 +497,115 @@ function setupDashboard() {
   });
 }
  
+/* ---------- 5. THEME & SETTINGS ---------- */
+function applyTheme(dark) {
+  document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+  localStorage.setItem('campusfix-theme', dark ? 'dark' : 'light');
+  const modalSwitch = $('#theme-toggle-modal');
+  if (modalSwitch) modalSwitch.setAttribute('aria-checked', String(dark));
+}
+
+function setupTheme() {
+  const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+  applyTheme(isDark);
+  const toggle = () => applyTheme(document.documentElement.getAttribute('data-theme') !== 'dark');
+  $('#theme-toggle')?.addEventListener('click', toggle);
+  $('#theme-toggle-modal')?.addEventListener('click', toggle);
+}
+
+function setServiceRow(key, { state, label, detail }) {
+  const row = document.querySelector(`.service-row[data-service="${key}"]`);
+  if (!row) return;
+  const pill = row.querySelector('[data-pill]');
+  const desc = row.querySelector('[data-detail]');
+  pill.className = `service-pill is-${state}`;
+  pill.textContent = label;
+  desc.textContent = detail;
+}
+
+async function fetchHealthSummary() {
+  try {
+    const res = await fetch(`${API_BASE}/api/health`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const h = await res.json();
+    setServiceRow('api', { state: 'ok', label: 'Running', detail: h.app || 'CampusFix API' });
+    setServiceRow('database', {
+      state: h.db_configured ? 'ok' : 'fail',
+      label: h.db_configured ? 'Configured' : 'Missing',
+      detail: h.db_configured ? 'Supabase credentials loaded' : 'SUPABASE_URL or SUPABASE_KEY not set',
+    });
+    setServiceRow('ai', {
+      state: h.ai_configured ? 'ok' : 'fail',
+      label: h.ai_configured ? 'Configured' : 'Missing',
+      detail: h.ai_configured ? `Model: ${h.ai_model || 'gemini'}` : 'GEMINI_API_KEY not set',
+    });
+    setServiceRow('telegram', {
+      state: h.telegram_configured ? 'ok' : 'fail',
+      label: h.telegram_configured ? 'Configured' : 'Missing',
+      detail: h.telegram_configured ? 'Bot token & chat ID loaded' : 'TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID not set',
+    });
+  } catch (err) {
+    ['api', 'database', 'ai', 'telegram'].forEach((k) =>
+      setServiceRow(k, { state: 'fail', label: 'Offline', detail: 'Could not reach backend API' })
+    );
+  }
+}
+
+async function runServiceTests() {
+  const btn = $('#test-services-btn');
+  btn.disabled = true;
+  btn.textContent = 'Testing...';
+  ['api', 'database', 'ai', 'telegram'].forEach((k) =>
+    setServiceRow(k, { state: 'pending', label: 'Testing', detail: 'Running live check...' })
+  );
+
+  try {
+    const res = await fetch(`${API_BASE}/api/health/test`, { method: 'POST' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    ['api', 'database', 'ai', 'telegram'].forEach((k) => {
+      const item = data[k];
+      if (!item) return;
+      const ms = item.latency_ms ? ` (${item.latency_ms} ms)` : '';
+      setServiceRow(k, {
+        state: item.ok ? 'ok' : 'fail',
+        label: item.ok ? 'Online' : 'Failed',
+        detail: `${item.detail}${ms}`,
+      });
+    });
+    toast('Service check complete');
+  } catch (err) {
+    ['api', 'database', 'ai', 'telegram'].forEach((k) =>
+      setServiceRow(k, { state: 'fail', label: 'Failed', detail: 'Backend unreachable' })
+    );
+    toast('Could not test services');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Test all services';
+  }
+}
+
+function setupSettings() {
+  const modal = $('#settings-modal');
+  const open = () => {
+    modal.hidden = false;
+    fetchHealthSummary();
+  };
+  const close = () => { modal.hidden = true; };
+
+  $('#settings-btn')?.addEventListener('click', open);
+  $('#settings-close')?.addEventListener('click', close);
+  $('#settings-backdrop')?.addEventListener('click', close);
+  $('#test-services-btn')?.addEventListener('click', runServiceTests);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !modal.hidden) close();
+  });
+}
+
 /* ---------- START ---------- */
 (async function start() {
+  setupTheme();
+  setupSettings();
   await loadReports();
   setupForm();
   setupIssues();

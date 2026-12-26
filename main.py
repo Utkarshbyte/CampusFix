@@ -2,6 +2,7 @@ import os
 import sys
 import json
 import time
+import requests
 from pathlib import Path
 from typing import Optional, Literal
 from google import genai
@@ -171,8 +172,97 @@ def health_check():
         "app": "CampusFix API",
         "db_configured": supabase is not None,
         "ai_configured": client is not None,
+        "ai_model": GEMINI_MODEL,
         "telegram_configured": bool(os.getenv("TELEGRAM_BOT_TOKEN") and os.getenv("TELEGRAM_CHAT_ID")),
     }
+
+
+@app.post("/api/health/test")
+def test_services():
+    """Runs live connectivity checks against Supabase, Gemini AI, and Telegram."""
+    results = {
+        "api": {"ok": True, "detail": "FastAPI responding", "latency_ms": 0},
+    }
+
+    # 1. Supabase Database check
+    if not supabase:
+        results["database"] = {"ok": False, "detail": "SUPABASE_URL or SUPABASE_KEY missing", "latency_ms": 0}
+    else:
+        t0 = time.perf_counter()
+        try:
+            supabase.table("reports").select("id").limit(1).execute()
+            results["database"] = {
+                "ok": True,
+                "detail": "Connected to reports table",
+                "latency_ms": int((time.perf_counter() - t0) * 1000),
+            }
+        except Exception as e:
+            results["database"] = {
+                "ok": False,
+                "detail": str(e)[:120],
+                "latency_ms": int((time.perf_counter() - t0) * 1000),
+            }
+
+    # 2. Gemini AI check
+    if not client:
+        results["ai"] = {"ok": False, "model": GEMINI_MODEL, "detail": "GEMINI_API_KEY missing", "latency_ms": 0}
+    else:
+        t0 = time.perf_counter()
+        try:
+            client.models.generate_content(
+                model=GEMINI_MODEL,
+                contents="Reply with OK",
+                config=types.GenerateContentConfig(max_output_tokens=4),
+            )
+            results["ai"] = {
+                "ok": True,
+                "model": GEMINI_MODEL,
+                "detail": f"Model {GEMINI_MODEL} responded",
+                "latency_ms": int((time.perf_counter() - t0) * 1000),
+            }
+        except Exception as e:
+            results["ai"] = {
+                "ok": False,
+                "model": GEMINI_MODEL,
+                "detail": str(e)[:120],
+                "latency_ms": int((time.perf_counter() - t0) * 1000),
+            }
+
+    # 3. Telegram Bot check
+    token = os.getenv("TELEGRAM_BOT_TOKEN")
+    chat_id = os.getenv("TELEGRAM_CHAT_ID")
+    if not token or not chat_id:
+        results["telegram"] = {
+            "ok": False,
+            "detail": "TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID missing",
+            "latency_ms": 0,
+        }
+    else:
+        t0 = time.perf_counter()
+        try:
+            res = requests.get(f"https://api.telegram.org/bot{token}/getMe", timeout=5)
+            data = res.json() if res.ok else {}
+            if res.ok and data.get("ok"):
+                bot_name = data.get("result", {}).get("username", "bot")
+                results["telegram"] = {
+                    "ok": True,
+                    "detail": f"@{bot_name} ready",
+                    "latency_ms": int((time.perf_counter() - t0) * 1000),
+                }
+            else:
+                results["telegram"] = {
+                    "ok": False,
+                    "detail": f"HTTP {res.status_code}",
+                    "latency_ms": int((time.perf_counter() - t0) * 1000),
+                }
+        except Exception as e:
+            results["telegram"] = {
+                "ok": False,
+                "detail": str(e)[:120],
+                "latency_ms": int((time.perf_counter() - t0) * 1000),
+            }
+
+    return results
 
 @app.get("/api/reports")
 def get_reports():
