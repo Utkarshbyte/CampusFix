@@ -155,29 +155,57 @@ let selectedLat = null;
 let selectedLng = null;
 let userCoords = null;
 
-function requestUserCoords(options = { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }) {
+function _getPosition(options) {
   return new Promise((resolve, reject) => {
-    if (!navigator.geolocation) {
-      reject(new Error('Geolocation is not supported by your browser.'));
-      return;
-    }
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const coords = [pos.coords.latitude, pos.coords.longitude];
-        userCoords = coords;
-        resolve(coords);
-      },
-      (err) => {
-        const msg = err.code === 1
-          ? 'Location permission denied.'
-          : err.code === 3
-            ? 'Location request timed out.'
-            : 'Could not determine your location.';
-        reject(new Error(msg));
-      },
+      (pos) => resolve([pos.coords.latitude, pos.coords.longitude]),
+      (err) => reject(err),
       options
     );
   });
+}
+
+async function requestUserCoords({ silent = false } = {}) {
+  if (navigator.geolocation) {
+    // 1. Try high-accuracy GPS (fast on phones)
+    try {
+      const coords = await _getPosition({ enableHighAccuracy: true, timeout: 5000, maximumAge: 120000 });
+      userCoords = coords;
+      return coords;
+    } catch (err) {
+      if (err && err.code === 1) {
+        throw new Error('Location permission denied.');
+      }
+    }
+
+    // 2. Fall back to Wi-Fi / network geolocation (works on laptops & indoors)
+    try {
+      const coords = await _getPosition({ enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 });
+      userCoords = coords;
+      return coords;
+    } catch (err) {
+      if (err && err.code === 1) {
+        throw new Error('Location permission denied.');
+      }
+    }
+  }
+
+  // 3. Final fallback: approximate city/area via IP so desktop users without OS location still get centered
+  try {
+    const res = await fetch('https://get.geojs.io/v1/ip/geo.json', { signal: AbortSignal.timeout(4000) });
+    if (res.ok) {
+      const data = await res.json();
+      const lat = Number(data.latitude);
+      const lng = Number(data.longitude);
+      if (Number.isFinite(lat) && Number.isFinite(lng)) {
+        userCoords = [lat, lng];
+        if (!silent) toast('Using approximate area — drag the pin to adjust.');
+        return userCoords;
+      }
+    }
+  } catch (_) {}
+
+  throw new Error('Could not determine your location. Tap the map to drop a pin manually.');
 }
 
 function updatePinReadout() {
@@ -513,7 +541,7 @@ function renderIssues() {
     map.setView(WORLD_VIEW, WORLD_ZOOM);
     if (!triedIssuesGeo && navigator.geolocation) {
       triedIssuesGeo = true;
-      requestUserCoords({ enableHighAccuracy: false, timeout: 6000, maximumAge: 120000 })
+      requestUserCoords({ silent: true })
         .then((coords) => {
           if (map && markerLayer && markerLayer.getLayers().length === 0) {
             map.setView(coords, 15);
