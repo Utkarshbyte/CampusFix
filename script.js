@@ -7,18 +7,18 @@ const API_BASE = (window.location.hostname === 'localhost' || window.location.ho
   ? 'http://127.0.0.1:8000'
   : '';
  
-// Map centre. 
-const CAMPUS_CENTER = [28.7195, 77.0640];
- 
+// Map centre (Maharaja Agrasen Institute of Technology, Rohini Sector 22)
+const CAMPUS_CENTER = [28.7196, 77.0662];
+
 const LOCATIONS = [
-  { name: 'Academic Block A', dLat:  0.0007, dLng: -0.0009, weight: 3 },
-  { name: 'Academic Block B', dLat:  0.0007, dLng:  0.0009, weight: 3 },
-  { name: 'Computer Center',  dLat: -0.0002, dLng: -0.0004, weight: 3 },
-  { name: 'Library',          dLat: -0.0004, dLng:  0.0008, weight: 2 },
-  { name: 'Workshop and Labs',dLat: -0.0010, dLng: -0.0010, weight: 3 },
-  { name: 'Canteen',          dLat: -0.0012, dLng:  0.0006, weight: 1 },
-  { name: 'Hostel',           dLat:  0.0016, dLng:  0.0000, weight: 2 },
-  { name: 'Parking and Gates',dLat: -0.0018, dLng:  0.0000, weight: 1 },
+  { name: 'Academic Block A',  lat: 28.71980, lng: 77.06603, weight: 3 },
+  { name: 'Academic Block B',  lat: 28.71971, lng: 77.06661, weight: 3 },
+  { name: 'Computer Center',   lat: 28.72012, lng: 77.06627, weight: 3 },
+  { name: 'Library',           lat: 28.71997, lng: 77.06652, weight: 2 },
+  { name: 'Workshop and Labs', lat: 28.71945, lng: 77.06751, weight: 3 },
+  { name: 'Canteen',           lat: 28.71973, lng: 77.06572, weight: 1 },
+  { name: 'Hostel',            lat: 28.72034, lng: 77.06613, weight: 2 },
+  { name: 'Parking and Gates', lat: 28.71940, lng: 77.06530, weight: 1 },
 ];
  
 const STATUSES = ['Reported', 'Assigned', 'In progress', 'Resolved'];
@@ -291,10 +291,12 @@ function initMap() {
  
 function position(r) {
   const target = String(r.location || '').trim().toLowerCase();
-  const loc = LOCATIONS.find((l) => l.name.toLowerCase() === target) || { dLat: 0, dLng: 0 };
+  const loc = LOCATIONS.find((l) => l.name.toLowerCase() === target);
+  const baseLat = loc ? loc.lat : CAMPUS_CENTER[0];
+  const baseLng = loc ? loc.lng : CAMPUS_CENTER[1];
   const n = parseInt(String(r.id).replace(/\D/g, ''), 10) || 0;
-  const jitter = ((n % 7) - 3) * 0.00007;
-  return [CAMPUS_CENTER[0] + loc.dLat + jitter, CAMPUS_CENTER[1] + loc.dLng - jitter];
+  const jitter = ((n % 5) - 2) * 0.00002;
+  return [baseLat + jitter, baseLng - jitter];
 }
  
 function visibleReports() {
