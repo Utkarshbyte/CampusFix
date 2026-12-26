@@ -1,7 +1,5 @@
 'use strict';
  
-// Now talking directly to your FastAPI backend
-const USE_MOCK = false;
 // Automatically use relative path on Vercel (same domain) or connect to localhost:8000 if frontend is run separately
 const API_BASE = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') && window.location.port !== '8000'
   ? 'http://127.0.0.1:8000'
@@ -34,12 +32,9 @@ function esc(str) {
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-// FIX: Handle Supabase's automatic lowercasing of columns
+// Handle Supabase's automatic lowercasing of columns
 function getCreatedAt(r) {
   return r.createdAt || r.createdat || Date.now();
-}
-function getResolvedAt(r) {
-  return r.resolvedAt || r.resolvedat || null;
 }
  
 function timeAgo(ms) {
@@ -59,27 +54,23 @@ function toast(msg) {
   toast._t = setTimeout(() => t.classList.remove('show'), 2600);
 }
  
-/* ---------- 2. DEMO DATA (Fallback) ---------- */
+/* ---------- 2. REPORTS DATA ---------- */
 let reports = [];
-let nextId = 112;
- 
+
 async function loadReports() {
-  if (!USE_MOCK) {
-    try {
-      const res = await fetch(`${API_BASE}/api/reports`);
-      if (!res.ok) throw new Error('Bad response');
-      reports = await res.json();
-      if ($('#view-issues').classList.contains('is-active')) {
-        initMap();
-        renderIssues();
-      }
-      if ($('#view-leaderboard')?.classList.contains('is-active')) {
-        renderLeaderboard();
-      }
-      return;
-    } catch (err) {
-      toast('Could not reach the server. Make sure main.py is running.');
+  try {
+    const res = await fetch(`${API_BASE}/api/reports`);
+    if (!res.ok) throw new Error('Bad response');
+    reports = await res.json();
+    if ($('#view-issues').classList.contains('is-active')) {
+      initMap();
+      renderIssues();
     }
+    if ($('#view-leaderboard')?.classList.contains('is-active')) {
+      renderLeaderboard();
+    }
+  } catch (err) {
+    toast('Could not reach the server. Make sure main.py is running.');
   }
 }
  
@@ -99,15 +90,6 @@ function level(p) {
   return 'low';
 }
 
-const SLA_HOURS = { critical: 12, high: 24, medium: 48, low: 72 };
- 
-function isOverdue(r) {
-  if (r.status === 'Resolved' || r.status === 'Verified Closed') return false;
-  const created = getCreatedAt(r);
-  const hrs = (Date.now() - created) / 3600000;
-  return hrs > SLA_HOURS[level(priority(r))];
-}
- 
 function badge(p, lv) {
   return `<span class="badge badge-${lv}">${lv.charAt(0).toUpperCase() + lv.slice(1)} <b>${p}</b></span>`;
 }
@@ -116,10 +98,14 @@ function badge(p, lv) {
 function showView(name) {
   const viewId = name === 'fixed' ? 'issues' : name;
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('is-active', v.id === 'view-' + viewId));
-  document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('is-active', t.dataset.view === name));
+  document.querySelectorAll('.tab').forEach((t) => {
+    const active = t.dataset.view === name;
+    t.classList.toggle('is-active', active);
+    t.setAttribute('aria-selected', String(active));
+  });
   if (name === 'report') {
     initReportMap();
-    setTimeout(() => reportMap && reportMap.invalidateSize(), 50);
+    requestAnimationFrame(() => reportMap && reportMap.invalidateSize());
   }
   if (name === 'issues' || name === 'fixed') {
     const heading = $('#issues-heading');
@@ -138,7 +124,11 @@ function showView(name) {
     if (map) map.invalidateSize();
     renderIssues();
     if (!reports.length) loadReports();
-    setTimeout(() => map && map.invalidateSize(), 50);
+    requestAnimationFrame(() => {
+      if (!map) return;
+      map.invalidateSize();
+      if (markerLayer && markerLayer.getLayers().length > 0) fitAllPins({ quiet: true });
+    });
   }
   if (name === 'leaderboard') renderLeaderboard();
   window.scrollTo({ top: 0 });
@@ -195,16 +185,32 @@ async function requestUserCoords() {
   throw new Error('Location unavailable on this device. Search your campus or tap the map.');
 }
 
-function updatePinReadout() {
+function updatePinReadout(customText) {
   const el = $('#pin-readout');
-  if (!el) return;
+  const clearBtn = $('#clear-pin-btn');
   if (selectedLat !== null && selectedLng !== null) {
-    el.textContent = `Pin dropped at ${selectedLat.toFixed(5)}, ${selectedLng.toFixed(5)}`;
-    el.classList.add('has-pin');
+    if (el) {
+      el.textContent = `Pin dropped at ${selectedLat.toFixed(5)}, ${selectedLng.toFixed(5)}`;
+      el.classList.add('has-pin');
+    }
+    if (clearBtn) clearBtn.hidden = false;
   } else {
-    el.textContent = 'Tap the map or use GPS to drop a pin';
-    el.classList.remove('has-pin');
+    if (el) {
+      el.textContent = customText || 'Search your campus or tap the map to drop a pin';
+      el.classList.remove('has-pin');
+    }
+    if (clearBtn) clearBtn.hidden = true;
   }
+}
+
+function clearReportPin(customText) {
+  selectedLat = null;
+  selectedLng = null;
+  if (reportPin && reportMap) {
+    reportMap.removeLayer(reportPin);
+    reportPin = null;
+  }
+  updatePinReadout(customText);
 }
 
 function setReportPin(lat, lng, { center = false, zoom = 16 } = {}) {
@@ -284,7 +290,7 @@ function setupForm() {
   $('#location').innerHTML = '<option value="">Choose a place</option>' +
     LOCATIONS.map((l) => `<option>${esc(l.name)}</option>`).join('');
  
-  // FIX: Image compression to prevent huge payload crashes
+  // Image compression to prevent huge payload crashes
   $('#photo').addEventListener('change', (e) => {
     const file = e.target.files[0];
     if (!file) return;
@@ -292,29 +298,47 @@ function setupForm() {
     const img = new Image();
     const reader = new FileReader();
 
+    reader.onerror = () => toast('Could not read that image file.');
+    img.onerror = () => toast('Unsupported or corrupted image file.');
+
     reader.onload = () => {
-      img.src = reader.result;
       img.onload = () => {
         const canvas = document.createElement('canvas');
-        const MAX_WIDTH = 800; // Compress size
+        const MAX_WIDTH = 800;
         const scale = Math.min(1, MAX_WIDTH / img.width);
-        canvas.width = img.width * scale;
-        canvas.height = img.height * scale;
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
 
         const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
         photoData = canvas.toDataURL('image/jpeg', 0.7);
         $('#photo-preview').src = photoData;
         $('#photo-preview').hidden = false;
         $('#drop-empty').hidden = true;
+        const removeBtn = $('#remove-photo-btn');
+        if (removeBtn) removeBtn.hidden = false;
       };
+      img.src = reader.result;
     };
     reader.readAsDataURL(file);
   });
 
+  $('#remove-photo-btn')?.addEventListener('click', () => {
+    photoData = null;
+    $('#photo').value = '';
+    $('#photo-preview').src = '';
+    $('#photo-preview').hidden = true;
+    $('#drop-empty').hidden = false;
+    $('#remove-photo-btn').hidden = true;
+  });
+
   initReportMap();
   updatePinReadout();
+
+  $('#clear-pin-btn')?.addEventListener('click', () => clearReportPin());
 
   const useLocBtn = $('#use-location-btn');
   useLocBtn?.addEventListener('click', async () => {
@@ -350,6 +374,7 @@ function setupForm() {
       const lat = Number(items[0].lat);
       const lng = Number(items[0].lon);
       initReportMap();
+      clearReportPin('Centered on search result. Tap the map to drop your exact pin.');
       if (reportMap) {
         reportMap.setView([lat, lng], 16);
         toast('Found! Tap the map to drop your exact pin.');
@@ -375,25 +400,64 @@ function setupVoice() {
   if (!SR) { $('#voice-wrap').hidden = true; return; }
   let rec = null;
   const btn = $('#voice-btn');
- 
+
+  const resetBtn = () => {
+    rec = null;
+    btn.textContent = 'Speak';
+    btn.classList.remove('is-listening');
+  };
+
   btn.addEventListener('click', () => {
     if (rec) { rec.stop(); return; }
     rec = new SR();
     rec.lang = $('#voice-lang').value;
     rec.interimResults = false;
     rec.onresult = (e) => {
-      const said = e.results[0][0].transcript;
+      const said = e.results?.[0]?.[0]?.transcript;
+      if (!said) return;
       const box = $('#description');
       box.value = (box.value ? box.value + ' ' : '') + said;
     };
-    rec.onerror = () => toast('Could not hear that. Try again.');
-    rec.onend = () => { rec = null; btn.textContent = 'Speak'; btn.classList.remove('is-listening'); };
-    rec.start();
-    btn.textContent = 'Listening...';
-    btn.classList.add('is-listening');
+    rec.onerror = (e) => {
+      const code = e?.error;
+      if (code === 'aborted') return;
+      if (code === 'not-allowed' || code === 'service-not-allowed') {
+        toast('Microphone permission denied.');
+      } else if (code === 'network') {
+        toast('Voice recognition requires an internet connection.');
+      } else if (code === 'no-speech') {
+        toast('No speech detected. Try again.');
+      } else {
+        toast('Could not hear that. Try again.');
+      }
+    };
+    rec.onend = resetBtn;
+    try {
+      rec.start();
+      btn.textContent = 'Listening...';
+      btn.classList.add('is-listening');
+    } catch (err) {
+      resetBtn();
+      toast('Could not start voice input.');
+    }
   });
 }
  
+async function submitPayload(payload) {
+  $('#report-form').hidden = true;
+  const box = $('#result');
+  box.hidden = false;
+  box.innerHTML = '<div class="thinking"><div class="spinner"></div><span>AI is sorting your report...</span></div>';
+
+  const outcome = await createReport(payload);
+  if (!outcome.ok) {
+    showReportError(outcome.error, payload);
+    return;
+  }
+  if (payload.college_name) loadColleges();
+  showResult(outcome.data);
+}
+
 async function onSubmit(e) {
   e.preventDefault();
   const description = $('#description').value.trim();
@@ -414,13 +478,8 @@ async function onSubmit(e) {
   if (description.length < 5) { err.textContent = 'Describe the problem in a few words.'; return; }
   if (!location) { err.textContent = 'Choose where the problem is.'; return; }
   err.textContent = '';
- 
-  $('#report-form').hidden = true;
-  const box = $('#result');
-  box.hidden = false;
-  box.innerHTML = '<div class="thinking"><div class="spinner"></div><span>AI is sorting your report...</span></div>';
- 
-  const outcome = await createReport({
+
+  await submitPayload({
     description,
     location,
     room,
@@ -430,27 +489,46 @@ async function onSubmit(e) {
     college_id,
     college_name,
   });
-  if (college_name) loadColleges();
-  showResult(outcome);
 }
  
 async function createReport({ description, location, room, photo, lat, lng, college_id, college_name }) {
-  if (!USE_MOCK) {
-    try {
-      const res = await fetch(`${API_BASE}/api/reports`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ description, location, room, photo, lat, lng, college_id, college_name }),
-      });
-      if (!res.ok) throw new Error('Bad response');
-      const data = await res.json();
-      await loadReports();
-      return data;
-    } catch (err) {
-      toast('Server not reachable. Ensure main.py is running.');
-      return { merged: false, report: { id: "ERROR", summary: "Server Error", category: "Error", dept: "None", severity: 1, safety: false }};
+  try {
+    const res = await fetch(`${API_BASE}/api/reports`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ description, location, room, photo, lat, lng, college_id, college_name }),
+    });
+    if (!res.ok) {
+      let detail = `Server returned ${res.status}`;
+      try {
+        const body = await res.json();
+        if (body && body.detail) detail = String(body.detail);
+      } catch (_) {}
+      throw new Error(detail);
     }
+    const data = await res.json();
+    await loadReports();
+    return { ok: true, data };
+  } catch (err) {
+    toast('Could not send report. Please try again.');
+    return { ok: false, error: err?.message || 'Server not reachable. Ensure main.py is running.' };
   }
+}
+
+function showReportError(message, payload) {
+  $('#result').innerHTML = `
+    <h2>Could not send report</h2>
+    <p class="muted">${esc(message)}</p>
+    <div class="result-note">Your report details are still saved in the form. You can retry now or go back to edit.</div>
+    <div class="result-actions">
+      <button type="button" class="btn-secondary" id="retry-submit-btn">Retry</button>
+      <button type="button" class="btn-ghost" id="back-to-form-btn">Back to form</button>
+    </div>`;
+  $('#retry-submit-btn').addEventListener('click', () => submitPayload(payload));
+  $('#back-to-form-btn').addEventListener('click', () => {
+    $('#result').hidden = true;
+    $('#report-form').hidden = false;
+  });
 }
  
 function showResult({ merged, report: r }) {
@@ -478,17 +556,16 @@ function showResult({ merged, report: r }) {
 function resetForm() {
   $('#report-form').reset();
   photoData = null;
-  selectedLat = null;
-  selectedLng = null;
-  if (reportPin && reportMap) {
-    reportMap.removeLayer(reportPin);
-    reportPin = null;
-  }
+  const customWrap = $('#college-custom-wrap');
+  if (customWrap) customWrap.hidden = true;
+  const removePhotoBtn = $('#remove-photo-btn');
+  if (removePhotoBtn) removePhotoBtn.hidden = true;
+  clearReportPin();
   if (reportMap) {
     reportMap.setView(WORLD_VIEW, WORLD_ZOOM);
-    setTimeout(() => reportMap.invalidateSize(), 50);
+    requestAnimationFrame(() => reportMap && reportMap.invalidateSize());
   }
-  updatePinReadout();
+  $('#photo-preview').src = '';
   $('#photo-preview').hidden = true;
   $('#drop-empty').hidden = false;
   $('#result').hidden = true;
@@ -498,6 +575,7 @@ function resetForm() {
 /* ---------- 4c. LIVE ISSUES + MAP ---------- */
 let map = null;
 let markerLayer = null;
+let userLocMarker = null;
 const markers = {};
 let triedIssuesGeo = false;
 
@@ -547,7 +625,7 @@ function visibleReports() {
       if (s === 'fixed') return r.status === 'Verified Closed';
       return r.status === s;
     })
-    .filter((r) => col === 'all' || r.college_id === col)
+    .filter((r) => col === 'all' || String(r.college_id ?? '') === col)
     .filter((r) => c === 'all' || r.category === c)
     .sort((a, b) => priority(b) - priority(a));
 }
@@ -556,10 +634,13 @@ function ticketCard(r) {
   const p = priority(r), lv = level(p);
   const created = getCreatedAt(r);
   const hasPin = Boolean(getReportCoords(r));
+  const safePhoto = typeof r.photo === 'string' && (r.photo.startsWith('data:image/') || r.photo.startsWith('https://'))
+    ? r.photo
+    : '';
   return `
   <article class="ticket ${lv === 'critical' && r.status !== 'Resolved' && r.status !== 'Verified Closed' ? 'is-critical' : ''}" data-id="${esc(r.id)}" tabindex="0">
     <div class="ticket-top"><span class="ticket-id">${esc(r.id)}</span>${badge(p, lv)}</div>
-    ${r.photo ? `<div class="ticket-photo"><img src="${r.photo}" alt="Report photo" style="width:100%; border-radius:6px; margin:8px 0; max-height:160px; object-fit:cover;" /></div>` : ''}
+    ${safePhoto ? `<div class="ticket-photo"><img src="${esc(safePhoto)}" alt="Report photo" style="width:100%; border-radius:6px; margin:8px 0; max-height:160px; object-fit:cover;" /></div>` : ''}
     <h3>${esc(r.summary)}</h3>
     <div class="ticket-meta">
       <span>${esc(r.location)}${r.room ? ', ' + esc(r.room) : ''}</span>
@@ -574,12 +655,12 @@ function ticketCard(r) {
       </div>
       ${r.status === 'Resolved' ? `
       <div style="display: flex; gap: 6px; margin-top: 8px; width: 100%;">
-        <button class="btn-secondary small verify-btn" style="flex: 1; padding: 6px;" data-id="${esc(r.id)}">Confirm fix (${Math.min(r.verifications || 0, 3)}/3)</button>
-        <button class="btn-ghost small flag-btn" style="padding: 6px; color: var(--alert); border-color: var(--alert);" data-id="${esc(r.id)}">Not fixed</button>
+        <button type="button" class="btn-secondary small verify-btn" style="flex: 1; padding: 6px;" data-id="${esc(r.id)}">Confirm fix (${Math.min(r.verifications || 0, 3)}/3)</button>
+        <button type="button" class="btn-ghost small flag-btn" style="padding: 6px;" data-id="${esc(r.id)}">Not fixed</button>
       </div>` : ''}
       ${r.status === 'Verified Closed' ? `
       <div style="display: flex; gap: 6px; margin-top: 8px; width: 100%;">
-        <button class="btn-ghost small flag-btn" style="width: 100%; padding: 6px; color: var(--alert); border-color: var(--alert);" data-id="${esc(r.id)}">Not fixed yet</button>
+        <button type="button" class="btn-ghost small flag-btn" style="width: 100%; padding: 6px;" data-id="${esc(r.id)}">Not fixed yet</button>
       </div>` : ''}
     </div>
   </article>`;
@@ -609,7 +690,11 @@ function renderIssues() {
     markers[r.id] = m;
   });
 
-  if (markerLayer.getLayers().length > 0) {
+  const pinCount = markerLayer.getLayers().length;
+  const fitBtn = $('#fit-pins-btn');
+  if (fitBtn) fitBtn.disabled = pinCount === 0;
+
+  if (pinCount > 0) {
     fitAllPins({ quiet: true });
   } else if (userCoords && map) {
     map.setView(userCoords, 15);
@@ -629,14 +714,16 @@ function renderIssues() {
 }
  
 function highlightTicket(id) {
-  document.querySelectorAll('.ticket').forEach((t) => t.classList.toggle('is-focus', t.dataset.id === id));
-  const el = document.querySelector(`.ticket[data-id="${id}"]`);
+  const sid = String(id);
+  document.querySelectorAll('.ticket').forEach((t) => t.classList.toggle('is-focus', t.dataset.id === sid));
+  const el = document.querySelector(`.ticket[data-id="${CSS.escape(sid)}"]`);
   if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
  
 function focusIssue(id) {
-  if (!document.querySelector(`.ticket[data-id="${id}"]`)) {
-    const r = (reports || []).find((x) => x.id === id);
+  const sid = String(id);
+  if (!document.querySelector(`.ticket[data-id="${CSS.escape(sid)}"]`)) {
+    const r = (reports || []).find((x) => String(x.id) === sid);
     if ($('#filter-status').value !== 'fixed') {
       $('#filter-status').value = r && r.status === 'Verified Closed' ? 'fixed' : 'open';
     }
@@ -644,13 +731,14 @@ function focusIssue(id) {
     if ($('#filter-college')) $('#filter-college').value = 'all';
     renderIssues();
   }
-  highlightTicket(id);
-  const m = markers[id];
+  highlightTicket(sid);
+  const m = markers[sid];
   if (m && map) {
+    map.invalidateSize();
     map.flyTo(m.getLatLng(), 17, { duration: 0.8 });
     m.openPopup();
   } else {
-    toast('This older report has no map pin.');
+    toast('This report has no map pin.');
   }
 }
  
@@ -670,7 +758,18 @@ function setupIssues() {
     try {
       const coords = await requestUserCoords();
       initMap();
-      if (map) map.flyTo(coords, 16, { duration: 0.8 });
+      if (map) {
+        if (userLocMarker) map.removeLayer(userLocMarker);
+        userLocMarker = L.circleMarker(coords, {
+          radius: 8,
+          color: '#ffffff',
+          weight: 2,
+          fillColor: '#2446c7',
+          fillOpacity: 1,
+        }).bindPopup('You are here').addTo(map);
+        map.invalidateSize();
+        map.flyTo(coords, 16, { duration: 0.8 });
+      }
     } catch (err) {
       toast(err.message);
     } finally {
@@ -680,33 +779,63 @@ function setupIssues() {
   });
  
   const list = $('#ticket-list');
-  list.addEventListener('click', async (e) => { 
+  list.addEventListener('click', async (e) => {
     // Handle Verify
-    if (e.target.classList.contains('verify-btn')) {
+    const verifyBtn = e.target.closest('.verify-btn');
+    if (verifyBtn) {
       e.stopPropagation();
-      e.target.disabled = true; e.target.textContent = "...";
+      const origText = verifyBtn.textContent;
+      verifyBtn.disabled = true;
+      verifyBtn.textContent = '...';
       try {
-        const res = await fetch(`${API_BASE}/api/reports/${e.target.dataset.id}/verify`, { method: 'POST' });
-        const updated = res.ok ? await res.json() : null;
+        const res = await fetch(`${API_BASE}/api/reports/${encodeURIComponent(verifyBtn.dataset.id)}/verify`, { method: 'POST' });
+        if (!res.ok) throw new Error('Verify failed');
+        const updated = await res.json();
         toast(updated?.status === 'Verified Closed' ? 'Fix confirmed! Moved to Fixed issues.' : 'Fix confirmed!');
-        await loadReports(); renderIssues();
-      } catch (err) { toast('Error confirming fix.'); }
+        await loadReports();
+        renderIssues();
+      } catch (err) {
+        toast('Error confirming fix.');
+      } finally {
+        verifyBtn.disabled = false;
+        verifyBtn.textContent = origText;
+      }
       return;
     }
     // Handle Flag
-    if (e.target.classList.contains('flag-btn')) {
+    const flagBtn = e.target.closest('.flag-btn');
+    if (flagBtn) {
       e.stopPropagation();
-      if(!confirm("Mark this issue as not fixed yet? Staff will be alerted.")) return;
-      e.target.disabled = true; e.target.textContent = "...";
+      if (!confirm('Mark this issue as not fixed yet? Staff will be alerted.')) return;
+      const origText = flagBtn.textContent;
+      flagBtn.disabled = true;
+      flagBtn.textContent = '...';
       try {
-        await fetch(`${API_BASE}/api/reports/${e.target.dataset.id}/flag`, { method: 'POST' });
-        toast('Reopened: marked as not fixed yet.'); await loadReports(); renderIssues();
-      } catch (err) { toast('Error reopening issue.'); }
+        const res = await fetch(`${API_BASE}/api/reports/${encodeURIComponent(flagBtn.dataset.id)}/flag`, { method: 'POST' });
+        if (!res.ok) throw new Error('Flag failed');
+        toast('Reopened: marked as not fixed yet.');
+        await loadReports();
+        renderIssues();
+      } catch (err) {
+        toast('Error reopening issue.');
+      } finally {
+        flagBtn.disabled = false;
+        flagBtn.textContent = origText;
+      }
       return;
     }
     // Handle regular ticket click
-    const t = e.target.closest('.ticket'); 
-    if (t) focusIssue(t.dataset.id); 
+    const t = e.target.closest('.ticket');
+    if (t) focusIssue(t.dataset.id);
+  });
+
+  list.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    if (e.target.closest('button')) return;
+    const t = e.target.closest('.ticket');
+    if (!t) return;
+    e.preventDefault();
+    focusIssue(t.dataset.id);
   });
 }
  
@@ -743,6 +872,8 @@ async function renderLeaderboard() {
   }
 }
 
+let lastModalTrigger = null;
+
 async function openCollegeProfile(collegeId) {
   const modal = $('#college-modal');
   const title = $('#college-modal-title');
@@ -750,7 +881,9 @@ async function openCollegeProfile(collegeId) {
   const body = $('#college-profile-body');
   if (!modal) return;
 
+  lastModalTrigger = document.activeElement;
   modal.hidden = false;
+  $('#college-close')?.focus();
   title.textContent = 'Loading profile...';
   sub.textContent = '';
   body.innerHTML = '<p class="muted">Fetching college record...</p>';
@@ -824,22 +957,53 @@ function setupLeaderboard() {
     const row = e.target.closest('.lb-row');
     if (row) openCollegeProfile(row.dataset.collegeId);
   });
+  $('#leaderboard-body')?.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const row = e.target.closest('.lb-row');
+    if (!row) return;
+    e.preventDefault();
+    openCollegeProfile(row.dataset.collegeId);
+  });
 
   const modal = $('#college-modal');
-  const close = () => { if (modal) modal.hidden = true; };
+  const close = () => {
+    if (!modal || modal.hidden) return;
+    modal.hidden = true;
+    if (window.location.hash.startsWith('#college=')) {
+      history.replaceState(null, '', window.location.pathname + window.location.search + '#leaderboard');
+    }
+    if (lastModalTrigger && typeof lastModalTrigger.focus === 'function') {
+      lastModalTrigger.focus();
+      lastModalTrigger = null;
+    }
+  };
   $('#college-close')?.addEventListener('click', close);
   $('#college-backdrop')?.addEventListener('click', close);
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && modal && !modal.hidden) close();
   });
+  modal?.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab' || modal.hidden) return;
+    const focusables = Array.from(
+      modal.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')
+    ).filter((el) => !el.hidden && el.offsetParent !== null);
+    if (!focusables.length) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  });
 }
  
-/* ---------- 5. THEME & SETTINGS ---------- */
+/* ---------- 5. THEME ---------- */
 function applyTheme(dark) {
   document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
   localStorage.setItem('campusfix-theme', dark ? 'dark' : 'light');
-  const modalSwitch = $('#theme-toggle-modal');
-  if (modalSwitch) modalSwitch.setAttribute('aria-checked', String(dark));
 }
 
 function setupTheme() {
@@ -847,103 +1011,11 @@ function setupTheme() {
   applyTheme(isDark);
   const toggle = () => applyTheme(document.documentElement.getAttribute('data-theme') !== 'dark');
   $('#theme-toggle')?.addEventListener('click', toggle);
-  $('#theme-toggle-modal')?.addEventListener('click', toggle);
-}
-
-function setServiceRow(key, { state, label, detail }) {
-  const row = document.querySelector(`.service-row[data-service="${key}"]`);
-  if (!row) return;
-  const pill = row.querySelector('[data-pill]');
-  const desc = row.querySelector('[data-detail]');
-  pill.className = `service-pill is-${state}`;
-  pill.textContent = label;
-  desc.textContent = detail;
-}
-
-async function fetchHealthSummary() {
-  try {
-    const res = await fetch(`${API_BASE}/api/health`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const h = await res.json();
-    setServiceRow('api', { state: 'ok', label: 'Running', detail: h.app || 'CampusFix API' });
-    setServiceRow('database', {
-      state: h.db_configured ? 'ok' : 'fail',
-      label: h.db_configured ? 'Configured' : 'Missing',
-      detail: h.db_configured ? 'Supabase credentials loaded' : 'SUPABASE_URL or SUPABASE_KEY not set',
-    });
-    setServiceRow('ai', {
-      state: h.ai_configured ? 'ok' : 'fail',
-      label: h.ai_configured ? 'Configured' : 'Missing',
-      detail: h.ai_configured ? `Model: ${h.ai_model || 'gemini'}` : 'GEMINI_API_KEY not set',
-    });
-    setServiceRow('telegram', {
-      state: h.telegram_configured ? 'ok' : 'fail',
-      label: h.telegram_configured ? 'Configured' : 'Missing',
-      detail: h.telegram_configured ? 'Bot token & chat ID loaded' : 'TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID not set',
-    });
-  } catch (err) {
-    ['api', 'database', 'ai', 'telegram'].forEach((k) =>
-      setServiceRow(k, { state: 'fail', label: 'Offline', detail: 'Could not reach backend API' })
-    );
-  }
-}
-
-async function runServiceTests() {
-  const btn = $('#test-services-btn');
-  btn.disabled = true;
-  btn.textContent = 'Testing...';
-  ['api', 'database', 'ai', 'telegram'].forEach((k) =>
-    setServiceRow(k, { state: 'pending', label: 'Testing', detail: 'Running live check...' })
-  );
-
-  try {
-    const res = await fetch(`${API_BASE}/api/health/test`, { method: 'POST' });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    ['api', 'database', 'ai', 'telegram'].forEach((k) => {
-      const item = data[k];
-      if (!item) return;
-      const ms = item.latency_ms ? ` (${item.latency_ms} ms)` : '';
-      setServiceRow(k, {
-        state: item.ok ? 'ok' : 'fail',
-        label: item.ok ? 'Online' : 'Failed',
-        detail: `${item.detail}${ms}`,
-      });
-    });
-    toast('Service check complete');
-  } catch (err) {
-    ['api', 'database', 'ai', 'telegram'].forEach((k) =>
-      setServiceRow(k, { state: 'fail', label: 'Failed', detail: 'Backend unreachable' })
-    );
-    toast('Could not test services');
-  } finally {
-    btn.disabled = false;
-    btn.textContent = 'Test all services';
-  }
-}
-
-function setupSettings() {
-  const modal = $('#settings-modal');
-  const open = () => {
-    modal.hidden = false;
-    fetchHealthSummary();
-  };
-  const close = () => { modal.hidden = true; };
-
-  $('#settings-btn')?.addEventListener('click', open);
-  $('#settings-close')?.addEventListener('click', close);
-  $('#settings-backdrop')?.addEventListener('click', close);
-  $('#test-services-btn')?.addEventListener('click', runServiceTests);
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !modal.hidden) close();
-  });
 }
 
 /* ---------- START ---------- */
 (async function start() {
   setupTheme();
-  setupSettings();
-  await Promise.all([loadColleges(), loadReports()]);
   setupForm();
   setupIssues();
   setupLeaderboard();
@@ -956,4 +1028,6 @@ function setupSettings() {
     showView('leaderboard');
     if (cid) openCollegeProfile(cid);
   }
+
+  await Promise.all([loadColleges(), loadReports()]);
 })();

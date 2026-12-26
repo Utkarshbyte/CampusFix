@@ -8,6 +8,13 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Lora:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script>
+    (function () {
+      var saved = localStorage.getItem('campusfix-theme');
+      var dark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+      if (dark) document.documentElement.setAttribute('data-theme', 'dark');
+    })();
+  </script>
   <link rel="stylesheet" href="/landing.css">
 </head>
 <body>
@@ -23,6 +30,14 @@
         <a href="#faq">FAQ</a>
       </div>
       <div class="nav-ctas">
+        <button type="button" class="icon-btn" id="theme-toggle" aria-label="Toggle dark mode" title="Toggle dark mode">
+          <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+          </svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+        </button>
         <a class="btn btn-sm btn-secondary" href="/student">Student Portal</a>
         <a class="btn btn-sm btn-primary" href="/admin">College Admin</a>
       </div>
@@ -40,25 +55,25 @@
 
           <!-- 2 Prominent Portal Tabs right in front -->
           <div class="portal-switch" role="tablist" aria-label="Choose your side">
-            <button type="button" class="portal-tab is-active" role="tab" aria-selected="true" data-side="student">
+            <button type="button" class="portal-tab is-active" id="tab-student" role="tab" aria-selected="true" aria-controls="portal-actions-student" data-side="student">
               <span class="portal-kicker">For Students</span>
               <strong>Report &amp; verify fixes</strong>
             </button>
-            <button type="button" class="portal-tab" role="tab" aria-selected="false" data-side="admin">
+            <button type="button" class="portal-tab" id="tab-admin" role="tab" aria-selected="false" aria-controls="portal-actions-admin" tabindex="-1" data-side="admin">
               <span class="portal-kicker">For College Authorities</span>
               <strong>Manage queue &amp; earn rank</strong>
             </button>
           </div>
 
-          <div class="portal-actions" id="portal-actions-student">
+          <div class="portal-actions" id="portal-actions-student" role="tabpanel" aria-labelledby="tab-student">
             <a class="btn btn-lg btn-primary" href="/student">Enter Student Portal</a>
             <a class="btn btn-lg btn-secondary" href="#how-it-works">See how it works</a>
             <p class="trust-note">No student account needed. Pick your college and drop a pin.</p>
           </div>
 
-          <div class="portal-actions" id="portal-actions-admin" hidden>
+          <div class="portal-actions" id="portal-actions-admin" role="tabpanel" aria-labelledby="tab-admin" hidden>
             <a class="btn btn-lg btn-primary" href="/admin">Open College Admin</a>
-            <a class="btn btn-lg btn-secondary" href="#how-it-works">See how scoring works</a>
+            <a class="btn btn-lg btn-secondary" href="#scoring">See how scoring works</a>
             <p class="trust-note">Each college gets a private queue, custom Telegram alerts, and public leaderboard score.</p>
           </div>
         </div>
@@ -74,7 +89,10 @@
             <div class="win-bar">
               <span class="dots"><i></i><i></i><i></i></span>
               <span class="win-url">campusfix / student</span>
-              <span class="pill pill-ok">Live</span>
+              <span class="win-bar-pills">
+                <span class="pill pill-preview">Preview</span>
+                <span class="pill pill-ok">Live</span>
+              </span>
             </div>
             <div class="win-body">
               <div class="win-head">
@@ -102,7 +120,10 @@
             <div class="win-bar">
               <span class="dots"><i></i><i></i><i></i></span>
               <span class="win-url">campusfix / admin</span>
-              <span class="pill pill-info">College Account</span>
+              <span class="win-bar-pills">
+                <span class="pill pill-preview">Preview</span>
+                <span class="pill pill-info">College Account</span>
+              </span>
             </div>
             <div class="win-body">
               <div class="win-head">
@@ -161,7 +182,7 @@
     </section>
 
     <!-- ============ COBALT SPOTLIGHT: SLA OBEDIENCE ============ -->
-    <section class="section section-accent">
+    <section class="section section-accent" id="scoring">
       <div class="container spotlight-grid">
         <div>
           <p class="eyebrow eyebrow-light">Why colleges compete</p>
@@ -191,7 +212,7 @@
           <div>
             <p class="eyebrow">Live standings</p>
             <h2>College Leaderboard</h2>
-            <p class="lede">Click any college in the Student Portal to inspect its SLA obedience by severity and full issue history.</p>
+            <p class="lede">Click any college below to inspect its SLA obedience by severity and full issue history.</p>
           </div>
           <a class="btn btn-primary" href="/student#leaderboard">View full leaderboard &amp; profiles</a>
         </div>
@@ -274,6 +295,13 @@
   </footer>
 
   <script>
+    // Dark mode toggle
+    document.getElementById('theme-toggle')?.addEventListener('click', () => {
+      const dark = document.documentElement.getAttribute('data-theme') !== 'dark';
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+      localStorage.setItem('campusfix-theme', dark ? 'dark' : 'light');
+    });
+
     // Sticky frosted navbar on scroll
     const navWrap = document.getElementById('topnav');
     const onScroll = () => navWrap.classList.toggle('is-scrolled', window.scrollY > 12);
@@ -281,24 +309,39 @@
     onScroll();
 
     // 2-tab Student / Admin switcher in Hero
-    const tabs = document.querySelectorAll('.portal-tab');
+    const tabs = Array.from(document.querySelectorAll('.portal-tab'));
     const actStudent = document.getElementById('portal-actions-student');
     const actAdmin = document.getElementById('portal-actions-admin');
     const prevStudent = document.getElementById('preview-student');
     const prevAdmin = document.getElementById('preview-admin');
 
-    tabs.forEach((tab) => {
-      tab.addEventListener('click', () => {
-        const isStudent = tab.dataset.side === 'student';
-        tabs.forEach((t) => {
-          const active = t === tab;
-          t.classList.toggle('is-active', active);
-          t.setAttribute('aria-selected', String(active));
-        });
-        actStudent.hidden = !isStudent;
-        actAdmin.hidden = isStudent;
-        prevStudent.hidden = !isStudent;
-        prevAdmin.hidden = isStudent;
+    function activateTab(tab) {
+      const isStudent = tab.dataset.side === 'student';
+      tabs.forEach((t) => {
+        const active = t === tab;
+        t.classList.toggle('is-active', active);
+        t.setAttribute('aria-selected', String(active));
+        t.setAttribute('tabindex', active ? '0' : '-1');
+      });
+      actStudent.hidden = !isStudent;
+      actAdmin.hidden = isStudent;
+      prevStudent.hidden = !isStudent;
+      prevAdmin.hidden = isStudent;
+    }
+
+    tabs.forEach((tab, idx) => {
+      tab.addEventListener('click', () => activateTab(tab));
+      tab.addEventListener('keydown', (e) => {
+        let nextIdx = null;
+        if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+        else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+        else if (e.key === 'Home') nextIdx = 0;
+        else if (e.key === 'End') nextIdx = tabs.length - 1;
+        if (nextIdx !== null) {
+          e.preventDefault();
+          activateTab(tabs[nextIdx]);
+          tabs[nextIdx].focus();
+        }
       });
     });
 
@@ -309,7 +352,7 @@
         const res = await fetch('/api/leaderboard');
         if (!res.ok) throw new Error('Bad response');
         const rows = await res.json();
-        if (!rows.length) {
+        if (!Array.isArray(rows) || !rows.length) {
           tbody.innerHTML = '<tr><td colspan="6" class="muted">No colleges on the board yet. Submit the first report or register a college.</td></tr>';
           return;
         }
@@ -326,11 +369,11 @@
             <td><span class="pill pill-accent">${c.points} pts</span></td>
             <td>${c.verified_count ? `${c.on_time_rate}%` : '-'}</td>
             <td>${c.verified_count} / ${c.total_reports}</td>
-            <td>${c.avg_fix_hours !== null ? `${c.avg_fix_hours} h` : '-'}</td>
+            <td>${c.avg_fix_hours != null ? `${c.avg_fix_hours} h` : '-'}</td>
           </tr>
         `).join('');
       } catch (e) {
-        tbody.innerHTML = '<tr><td colspan="6" class="muted">Leaderboard loads when backend is connected.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="6" class="muted">Unable to load college standings right now.</td></tr>';
       }
     })();
   </script>

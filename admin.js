@@ -3,7 +3,7 @@
 const API_BASE = '';
 const TOKEN_KEY = 'campusfix-admin-token';
 const STATUSES = ['Reported', 'Assigned', 'In progress', 'Resolved'];
-const SLA_HOURS = { critical: 12, high: 24, medium: 48, low: 72 };
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const WEIGHTS = {
   'Academic Block A': 3,
   'Academic Block B': 3,
@@ -52,7 +52,8 @@ function level(p) {
 }
 function isOverdue(r) {
   if (r.status === 'Resolved' || r.status === 'Verified Closed') return false;
-  return (Date.now() - getCreatedAt(r)) / 3600000 > SLA_HOURS[level(priority(r))];
+  const sla = r.sla_hours ?? (r.safety || r.severity >= 5 ? 12 : r.severity === 4 ? 24 : r.severity === 3 ? 48 : 72);
+  return (Date.now() - getCreatedAt(r)) / 3600000 > sla;
 }
 function badge(p, lv) {
   return `<span class="badge badge-${lv}">${lv.charAt(0).toUpperCase() + lv.slice(1)} <b>${p}</b></span>`;
@@ -70,6 +71,7 @@ function setupTheme() {
 
 /* ---------- Auth & Session ---------- */
 let currentCollege = null;
+let currentProfile = null;
 let reports = [];
 
 function getToken() { return localStorage.getItem(TOKEN_KEY); }
@@ -82,12 +84,16 @@ function showAuth() {
   $('#auth-view').classList.add('is-active');
   $('#admin-view').classList.remove('is-active');
   $('#logout-btn').hidden = true;
+  const settingsBtn = $('#admin-settings-btn');
+  if (settingsBtn) settingsBtn.hidden = true;
 }
 
 function showAdmin() {
   $('#auth-view').classList.remove('is-active');
   $('#admin-view').classList.add('is-active');
   $('#logout-btn').hidden = false;
+  const settingsBtn = $('#admin-settings-btn');
+  if (settingsBtn) settingsBtn.hidden = false;
 }
 
 async function loadCollegeQueue() {
@@ -107,8 +113,8 @@ async function loadCollegeQueue() {
     }
     if (!qRes.ok) throw new Error('Failed to load queue');
     reports = await qRes.json();
-    const profile = pRes.ok ? await pRes.json() : null;
-    renderAdminDashboard(profile);
+    currentProfile = pRes.ok ? await pRes.json() : null;
+    renderAdminDashboard(currentProfile);
   } catch (err) {
     toast('Could not load college queue.');
   }
@@ -156,22 +162,105 @@ function renderAdminDashboard(profile) {
         <span>${g.n} separate tickets. Check root cause.</span></div>`).join('')
     : '<p class="muted">No repeat problems yet.</p>';
 
-  const queue = open.slice().sort((a, b) => priority(b) - priority(a));
+  const filterVal = $('#admin-status-filter')?.value || 'open';
+  const filtered = reports.filter((r) => {
+    if (filterVal === 'open') return r.status !== 'Resolved' && r.status !== 'Verified Closed';
+    if (filterVal === 'resolved') return r.status === 'Resolved';
+    if (filterVal === 'closed') return r.status === 'Verified Closed';
+    return true;
+  });
+
+  const queue = filtered.slice().sort((a, b) => priority(b) - priority(a));
   $('#queue-body').innerHTML = queue.length ? queue.map((r) => {
     const p = priority(r), lv = level(p);
-    return `<tr>
+    const verifText = r.status === 'Resolved' ? `<span class="chip">${r.verifications ?? 0}/3 confirmed</span>` : '';
+    const flagText = r.flag_count > 0 ? `<span class="chip overdue">${r.flag_count} flag${r.flag_count > 1 ? 's' : ''}</span>` : '';
+    const statusControl = r.status === 'Verified Closed'
+      ? '<span class="chip">Verified Closed</span>'
+      : `<select data-id="${esc(r.id)}" aria-label="Status for ${esc(r.id)}">
+          ${STATUSES.map((s) => `<option ${s === r.status ? 'selected' : ''}>${s}</option>`).join('')}
+        </select>`;
+    return `<tr class="lb-row" data-id="${esc(r.id)}">
       <td>${badge(p, lv)}</td>
       <td class="issue-cell"><strong>${esc(r.summary)}</strong><span class="muted small">${esc(r.id)}, ${timeAgo(getCreatedAt(r))}</span></td>
       <td>${esc(r.location)}${r.room ? ', ' + esc(r.room) : ''}</td>
       <td>${esc(r.dept)}</td>
       <td>${r.reports || 1}</td>
       <td>
-        <select data-id="${esc(r.id)}" aria-label="Status for ${esc(r.id)}">
-          ${STATUSES.map((s) => `<option ${s === r.status ? 'selected' : ''}>${s}</option>`).join('')}
-        </select>
+        ${statusControl}
+        ${verifText}
+        ${flagText}
         ${isOverdue(r) ? '<span class="chip overdue">Overdue</span>' : ''}
       </td></tr>`;
-  }).join('') : '<tr><td colspan="6" class="muted">The queue is empty for your college.</td></tr>';
+  }).join('') : '<tr><td colspan="6" class="muted">No matching tickets in this view.</td></tr>';
+}
+
+function isSafePhotoUrl(url) {
+  if (typeof url !== 'string') return false;
+  return url.startsWith('data:image/') || url.startsWith('https://');
+}
+
+function openTicketModal(id) {
+  const r = reports.find((item) => item.id === id);
+  if (!r) return;
+  const modal = $('#ticket-modal');
+  $('#ticket-modal-title').textContent = r.summary || 'Ticket Details';
+  $('#ticket-modal-sub').textContent = `${r.id} · ${r.status} · ${timeAgo(getCreatedAt(r))}`;
+
+  const coords = r.lat != null && r.lng != null
+    ? `${Number(r.lat).toFixed(5)}, ${Number(r.lng).toFixed(5)}`
+    : 'Not pinned';
+  const photoHtml = isSafePhotoUrl(r.photo)
+    ? `<div style="margin-top:14px;"><img src="${esc(r.photo)}" alt="Issue photo" style="width:100%; max-height:280px; object-fit:cover; border-radius:10px; border:1px solid var(--line);"></div>`
+    : '';
+
+  $('#ticket-modal-body').innerHTML = `
+    <p style="margin-bottom:14px;">${esc(r.description || 'No additional description provided.')}</p>
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px;">
+      <div class="profile-stat"><span>Category</span><strong>${esc(r.category || '-')}</strong></div>
+      <div class="profile-stat"><span>Severity</span><strong>${esc(r.severity ?? '-')}/5</strong></div>
+      <div class="profile-stat"><span>Safety risk</span><strong>${r.safety ? 'Yes' : 'No'}</strong></div>
+      <div class="profile-stat"><span>Verifications</span><strong>${r.verifications ?? 0}/3</strong></div>
+      <div class="profile-stat"><span>Flags</span><strong>${r.flag_count ?? 0}</strong></div>
+      <div class="profile-stat"><span>Coordinates</span><strong>${esc(coords)}</strong></div>
+    </div>
+    ${photoHtml}
+  `;
+  modal.hidden = false;
+}
+
+function renderServiceRows(items) {
+  const list = $('#admin-service-list');
+  list.innerHTML = items.map((item) => {
+    const cls = item.ok === true ? 'is-ok' : item.ok === false ? 'is-fail' : 'is-pending';
+    const label = item.ok === true ? (item.latency_ms != null ? `OK (${item.latency_ms}ms)` : 'Configured') : item.ok === false ? 'Issue' : 'Checking';
+    return `<div class="service-row">
+      <div><strong>${esc(item.name)}</strong><span class="muted small" data-detail>${esc(item.detail)}</span></div>
+      <span class="service-pill ${cls}">${esc(label)}</span>
+    </div>`;
+  }).join('');
+}
+
+async function openSettingsModal() {
+  if (!currentCollege) return;
+  $('#settings-city').value = currentCollege.city || '';
+  $('#settings-tg').value = currentCollege.telegram_chat_id || '';
+  $('#settings-error').textContent = '';
+  $('#settings-modal').hidden = false;
+
+  try {
+    const res = await fetch(`${API_BASE}/api/health`);
+    if (!res.ok) throw new Error('Health check unavailable');
+    const h = await res.json();
+    renderServiceRows([
+      { name: 'API', ok: h.status === 'ok', detail: h.app || 'FastAPI' },
+      { name: 'Database', ok: !!h.db_configured, detail: h.db_configured ? 'Supabase configured' : 'Not configured' },
+      { name: 'Gemini AI', ok: !!h.ai_configured, detail: h.ai_configured ? `Model: ${h.ai_model || 'configured'}` : 'Not configured' },
+      { name: 'Telegram', ok: !!h.telegram_configured, detail: h.telegram_configured ? 'Bot token & default chat configured' : 'Env vars missing' },
+    ]);
+  } catch (err) {
+    renderServiceRows([{ name: 'Health Check', ok: false, detail: err.message }]);
+  }
 }
 
 function setupAuthForms() {
@@ -184,11 +273,30 @@ function setupAuthForms() {
     loginForm.hidden = false; regForm.hidden = true;
     tabLogin.className = 'btn-secondary small';
     tabReg.className = 'btn-ghost small';
+    tabLogin.setAttribute('aria-selected', 'true');
+    tabReg.setAttribute('aria-selected', 'false');
+    $('#login-error').textContent = '';
+    $('#reg-error').textContent = '';
   });
   tabReg.addEventListener('click', () => {
     loginForm.hidden = true; regForm.hidden = false;
     tabReg.className = 'btn-secondary small';
     tabLogin.className = 'btn-ghost small';
+    tabReg.setAttribute('aria-selected', 'true');
+    tabLogin.setAttribute('aria-selected', 'false');
+    $('#login-error').textContent = '';
+    $('#reg-error').textContent = '';
+  });
+
+  document.querySelectorAll('.pw-toggle').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const input = document.getElementById(btn.dataset.target);
+      if (!input) return;
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      btn.textContent = show ? 'Hide' : 'Show';
+      btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    });
   });
 
   loginForm.addEventListener('submit', async (e) => {
@@ -197,7 +305,7 @@ function setupAuthForms() {
     err.textContent = '';
     const email = $('#login-email').value.trim();
     const password = $('#login-password').value;
-    if (!email || !password) { err.textContent = 'Enter email and password.'; return; }
+    if (!EMAIL_RE.test(email) || !password) { err.textContent = 'Enter a valid email and password.'; return; }
 
     $('#login-btn').disabled = true;
     try {
@@ -229,8 +337,8 @@ function setupAuthForms() {
     const email = $('#reg-email').value.trim();
     const password = $('#reg-password').value;
 
-    if (!name || !email || password.length < 6) {
-      err.textContent = 'College name, official email, and 6+ char password are required.';
+    if (name.length < 2 || !EMAIL_RE.test(email) || password.length < 6) {
+      err.textContent = 'College name (2+ chars), valid official email, and 6+ char password are required.';
       return;
     }
 
@@ -258,12 +366,93 @@ function setupAuthForms() {
   $('#logout-btn').addEventListener('click', () => {
     setToken(null);
     currentCollege = null;
+    currentProfile = null;
     reports = [];
+    $('#login-password').value = '';
+    $('#reg-password').value = '';
     showAuth();
     toast('Signed out');
   });
 
   $('#refresh-admin-btn').addEventListener('click', loadCollegeQueue);
+  $('#admin-status-filter')?.addEventListener('change', () => renderAdminDashboard(currentProfile));
+  $('#admin-settings-btn')?.addEventListener('click', openSettingsModal);
+
+  document.querySelectorAll('[data-close-modal]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const m = document.getElementById(el.dataset.closeModal);
+      if (m) m.hidden = true;
+    });
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      const tm = $('#ticket-modal');
+      const sm = $('#settings-modal');
+      if (tm && !tm.hidden) tm.hidden = true;
+      if (sm && !sm.hidden) sm.hidden = true;
+    }
+  });
+
+  $('#college-settings-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const err = $('#settings-error');
+    err.textContent = '';
+    const city = $('#settings-city').value.trim();
+    const telegram_chat_id = $('#settings-tg').value.trim();
+    const saveBtn = $('#settings-save-btn');
+    saveBtn.disabled = true;
+    try {
+      const res = await fetch(`${API_BASE}/api/auth/college`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${getToken()}`,
+        },
+        body: JSON.stringify({ city, telegram_chat_id }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'Could not update settings');
+      currentCollege = data.college;
+      toast('College settings saved');
+      await loadCollegeQueue();
+    } catch (ex) {
+      err.textContent = ex.message;
+    } finally {
+      saveBtn.disabled = false;
+    }
+  });
+
+  $('#test-services-btn')?.addEventListener('click', async () => {
+    const btn = $('#test-services-btn');
+    btn.disabled = true;
+    renderServiceRows([{ name: 'Running live checks...', ok: null, detail: 'Testing API, Database, AI, Telegram' }]);
+    try {
+      const res = await fetch(`${API_BASE}/api/health/test`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${getToken()}` },
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'Service test failed');
+      const labels = { api: 'API', database: 'Database', ai: 'Gemini AI', telegram: 'Telegram' };
+      const items = Object.entries(data).map(([key, val]) => ({
+        name: labels[key] || key,
+        ok: !!val.ok,
+        detail: val.detail || '',
+        latency_ms: val.latency_ms,
+      }));
+      renderServiceRows(items);
+    } catch (ex) {
+      renderServiceRows([{ name: 'Service Test', ok: false, detail: ex.message }]);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('#queue-body').addEventListener('click', (e) => {
+    if (e.target.closest('select')) return;
+    const row = e.target.closest('tr[data-id]');
+    if (row) openTicketModal(row.dataset.id);
+  });
 
   $('#queue-body').addEventListener('change', async (e) => {
     const sel = e.target.closest('select');
@@ -274,6 +463,7 @@ function setupAuthForms() {
     const payload = { status };
     if (status === 'Resolved') payload.resolvedAt = Date.now();
 
+    sel.disabled = true;
     try {
       const res = await fetch(`${API_BASE}/api/reports/${encodeURIComponent(id)}`, {
         method: 'PATCH',
@@ -292,6 +482,8 @@ function setupAuthForms() {
     } catch (err) {
       toast(err.message);
       await loadCollegeQueue();
+    } finally {
+      sel.disabled = false;
     }
   });
 }

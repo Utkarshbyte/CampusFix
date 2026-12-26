@@ -27,7 +27,12 @@
       <span class="tab is-active">College Authority Portal</span>
     </nav>
     <div class="topbar-actions">
-      <a class="btn-ghost small admin-link" href="/student">Student Portal</a>
+      <a class="btn-ghost small" href="/student" style="text-decoration:none; white-space:nowrap;">Student Portal</a>
+      <button type="button" class="icon-btn" id="admin-settings-btn" aria-label="College settings and service status" title="College settings" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        </svg>
+      </button>
       <button type="button" class="icon-btn" id="theme-toggle" aria-label="Toggle dark mode" title="Toggle dark mode">
         <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
@@ -55,27 +60,30 @@
         </div>
 
         <div class="panel">
-          <div style="display:flex; gap:8px; margin-bottom:20px;">
-            <button type="button" class="btn-secondary small" id="tab-login" style="flex:1;">Sign in</button>
-            <button type="button" class="btn-ghost small" id="tab-register" style="flex:1;">Register college</button>
+          <div role="tablist" aria-label="Account mode" style="display:flex; gap:8px; margin-bottom:20px;">
+            <button type="button" role="tab" aria-selected="true" aria-controls="login-form" class="btn-secondary small" id="tab-login" style="flex:1;">Sign in</button>
+            <button type="button" role="tab" aria-selected="false" aria-controls="register-form" class="btn-ghost small" id="tab-register" style="flex:1;">Register college</button>
           </div>
 
           <!-- Login Form -->
-          <form id="login-form" novalidate>
+          <form id="login-form" role="tabpanel" aria-labelledby="tab-login" novalidate>
             <label class="field">
               <span class="field-label">Official email</span>
-              <input type="text" id="login-email" placeholder="maintenance@college.edu" autocomplete="email">
+              <input type="email" id="login-email" placeholder="maintenance@college.edu" autocomplete="email">
             </label>
             <label class="field">
               <span class="field-label">Password</span>
-              <input type="password" id="login-password" placeholder="Enter password" style="width:100%; background:var(--paper); border:1px solid var(--line); border-radius:8px; padding:11px 12px;">
+              <div style="display:flex; gap:8px; align-items:center;">
+                <input type="password" id="login-password" placeholder="Enter password" autocomplete="current-password">
+                <button type="button" class="btn-ghost small pw-toggle" data-target="login-password" aria-label="Show password">Show</button>
+              </div>
             </label>
             <p class="form-error" id="login-error" role="alert"></p>
             <button type="submit" class="btn-primary" id="login-btn">Sign in to college queue</button>
           </form>
 
           <!-- Register Form -->
-          <form id="register-form" hidden novalidate>
+          <form id="register-form" role="tabpanel" aria-labelledby="tab-register" hidden novalidate>
             <label class="field">
               <span class="field-label">College name</span>
               <input type="text" id="reg-name" placeholder="e.g. NIT Trichy">
@@ -92,11 +100,14 @@
             </div>
             <label class="field">
               <span class="field-label">Official email</span>
-              <input type="text" id="reg-email" placeholder="maintenance@college.edu">
+              <input type="email" id="reg-email" placeholder="maintenance@college.edu" autocomplete="email">
             </label>
             <label class="field">
               <span class="field-label">Password (min 6 chars)</span>
-              <input type="password" id="reg-password" placeholder="Create a password" style="width:100%; background:var(--paper); border:1px solid var(--line); border-radius:8px; padding:11px 12px;">
+              <div style="display:flex; gap:8px; align-items:center;">
+                <input type="password" id="reg-password" placeholder="Create a password" autocomplete="new-password">
+                <button type="button" class="btn-ghost small pw-toggle" data-target="reg-password" aria-label="Show password">Show</button>
+              </div>
             </label>
             <p class="form-error" id="reg-error" role="alert"></p>
             <button type="submit" class="btn-primary" id="reg-btn">Register &amp; open queue</button>
@@ -129,9 +140,22 @@
         </div>
       </div>
 
-      <div class="panel queue">
-        <h3>Work queue, most urgent first</h3>
-        <p class="muted small" style="margin-bottom:14px;">Update status as your team works. Setting status to <strong>Resolved</strong> sends it to students for confirmation.</p>
+      <div class="panel">
+        <div class="toolbar" style="margin-bottom:14px;">
+          <div>
+            <h3>Work queue, most urgent first</h3>
+            <p class="muted small">Update status as your team works. Setting status to <strong>Resolved</strong> sends it to students for confirmation. Click a row for details.</p>
+          </div>
+          <label style="display:flex; align-items:center; gap:8px;">
+            <span class="muted small" style="white-space:nowrap;">Show</span>
+            <select id="admin-status-filter" aria-label="Filter tickets by status">
+              <option value="open">Open</option>
+              <option value="resolved">Awaiting confirmation</option>
+              <option value="closed">Verified Closed</option>
+              <option value="all">All</option>
+            </select>
+          </label>
+        </div>
         <div class="table-scroll">
           <table>
             <thead>
@@ -143,6 +167,58 @@
       </div>
     </section>
   </main>
+
+  <!-- Ticket Detail Modal -->
+  <div class="modal" id="ticket-modal" role="dialog" aria-modal="true" aria-labelledby="ticket-modal-title" hidden>
+    <div class="modal-backdrop" data-close-modal="ticket-modal"></div>
+    <div class="panel modal-card modal-card-wide">
+      <div class="modal-head">
+        <div>
+          <h2 id="ticket-modal-title">Ticket Details</h2>
+          <p class="muted small" id="ticket-modal-sub"></p>
+        </div>
+        <button type="button" class="btn-ghost small" data-close-modal="ticket-modal">Close</button>
+      </div>
+      <div id="ticket-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- College Settings & Service Health Modal -->
+  <div class="modal" id="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title" hidden>
+    <div class="modal-backdrop" data-close-modal="settings-modal"></div>
+    <div class="panel modal-card">
+      <div class="modal-head">
+        <div>
+          <h2 id="settings-modal-title">College Settings</h2>
+          <p class="muted small">Update college profile and check system health.</p>
+        </div>
+        <button type="button" class="btn-ghost small" data-close-modal="settings-modal">Close</button>
+      </div>
+
+      <form id="college-settings-form" novalidate>
+        <label class="field">
+          <span class="field-label">City</span>
+          <input type="text" id="settings-city" placeholder="e.g. Tiruchirappalli">
+        </label>
+        <label class="field">
+          <span class="field-label">Telegram Chat ID</span>
+          <input type="text" id="settings-tg" placeholder="For urgent alerts">
+        </label>
+        <p class="form-error" id="settings-error" role="alert"></p>
+        <button type="submit" class="btn-primary" id="settings-save-btn">Save settings</button>
+      </form>
+
+      <div class="settings-section">
+        <div class="services-head">
+          <h3>System &amp; Service Status</h3>
+          <button type="button" class="btn-secondary small" id="test-services-btn">Test all services</button>
+        </div>
+        <div class="service-list" id="admin-service-list">
+          <p class="muted small">Loading service status...</p>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script src="/admin.js"></script>

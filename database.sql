@@ -31,3 +31,11 @@ CREATE TABLE IF NOT EXISTS public.reports (
     photo TEXT,
     description TEXT
 );
+
+CREATE INDEX IF NOT EXISTS idx_reports_college_id ON public.reports(college_id);
+CREATE INDEX IF NOT EXISTS idx_reports_loc_status ON public.reports(location, status);
+CREATE INDEX IF NOT EXISTS idx_reports_created_at ON public.reports("createdAt" DESC);
+
+-- Security note: Enable Row Level Security (RLS) on public.colleges and public.reports
+-- when using the Supabase service_role key on the backend so anon/authenticated
+-- client keys cannot bypass backend authorization checks.

@@ -4,14 +4,17 @@ import hmac
 import json
 import time
 import base64
+import binascii
 import hashlib
 import secrets
+import threading
 import requests
+from collections import defaultdict, deque
 from pathlib import Path
 from typing import Optional, Literal
 from google import genai
 from google.genai import types
-from fastapi import FastAPI, HTTPException, Header, Query
+from fastapi import FastAPI, HTTPException, Header, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -33,10 +36,13 @@ from telegram_notifier import send_telegram_alert
 
 app = FastAPI(title="CampusFix API")
 
+_raw_origins = os.getenv("ALLOWED_ORIGINS", "*").strip()
+ALLOWED_ORIGINS = [o.strip() for o in _raw_origins.split(",") if o.strip()] if _raw_origins else ["*"]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -138,6 +144,49 @@ def slugify_college(name: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-")
     return slug[:48] or f"college-{int(time.time()) % 10000}"
 
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_PHOTO_DATA_URI_RE = re.compile(r"^data:image/(?:jpeg|jpg|png|webp|gif);base64,(.+)$", re.DOTALL | re.IGNORECASE)
+_MAX_PHOTO_BYTES = 2 * 1024 * 1024
+
+_rate_limit_buckets: dict[str, deque] = defaultdict(deque)
+_rate_limit_lock = threading.Lock()
+
+
+def _check_rate_limit(request: Request, scope: str, max_requests: int, window_seconds: int = 60) -> None:
+    client_ip = (
+        request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+        or (request.client.host if request.client else "unknown")
+    )
+    key = f"{scope}:{client_ip}"
+    now = time.monotonic()
+    with _rate_limit_lock:
+        bucket = _rate_limit_buckets[key]
+        while bucket and now - bucket[0] >= window_seconds:
+            bucket.popleft()
+        if len(bucket) >= max_requests:
+            raise HTTPException(status_code=429, detail="Too many requests. Please try again shortly.")
+        bucket.append(now)
+
+
+def _validate_photo_data_uri(photo: Optional[str]) -> Optional[str]:
+    if not photo:
+        return None
+    stripped = photo.strip()
+    match = _PHOTO_DATA_URI_RE.match(stripped)
+    if not match:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid photo format. Must be a base64 data URI for jpeg, jpg, png, webp, or gif.",
+        )
+    try:
+        raw_bytes = base64.b64decode(match.group(1).strip(), validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status_code=400, detail="Invalid base64 photo encoding.")
+    if len(raw_bytes) > _MAX_PHOTO_BYTES:
+        raise HTTPException(status_code=400, detail="Photo exceeds maximum size of 2 MB.")
+    return stripped
+
 # ==========================================
 # Pydantic Schemas
 # ==========================================
@@ -154,7 +203,7 @@ class ReportCreate(BaseModel):
 
 
 class ReportStatusUpdate(BaseModel):
-    status: Literal["Reported", "Assigned", "In progress", "Resolved", "Verified Closed"]
+    status: Literal["Reported", "Assigned", "In progress", "Resolved"]
     resolvedAt: Optional[int] = None
 
 
@@ -178,6 +227,66 @@ class CollegeSettingsUpdate(BaseModel):
 # ==========================================
 # AI Triage & Scoring Helpers
 # ==========================================
+
+ALLOWED_CATEGORIES = {
+    "Electrical",
+    "Plumbing and water",
+    "IT and Wi-Fi",
+    "Lab equipment",
+    "Furniture",
+    "Cleanliness",
+    "Civil and structure",
+    "Safety and security",
+    "General",
+}
+
+
+def _sanitize_ai_triage(parsed: object, description: str) -> dict:
+    fallback = _fallback_triage(description)
+    if not isinstance(parsed, dict):
+        return fallback
+
+    category = parsed.get("category")
+    if not isinstance(category, str) or category not in ALLOWED_CATEGORIES:
+        category = "General"
+
+    raw_sev = parsed.get("severity")
+    try:
+        severity = max(1, min(5, int(raw_sev)))
+    except (TypeError, ValueError):
+        severity = fallback["severity"]
+
+    safety = bool(parsed.get("safety", False))
+
+    dept = parsed.get("dept")
+    if not isinstance(dept, str) or not dept.strip():
+        dept = fallback["dept"]
+    else:
+        dept = dept.strip()
+
+    summary = parsed.get("summary")
+    if not isinstance(summary, str) or not summary.strip():
+        summary = fallback["summary"]
+    else:
+        summary = summary.strip()
+        if len(summary) > 70:
+            summary = summary[:67].rstrip() + "..."
+
+    dup_of = parsed.get("duplicate_of")
+    if not isinstance(dup_of, str) or not dup_of.strip():
+        dup_of = None
+    else:
+        dup_of = dup_of.strip()
+
+    return {
+        "category": category,
+        "dept": dept,
+        "severity": severity,
+        "safety": safety,
+        "summary": summary,
+        "duplicate_of": dup_of,
+    }
+
 
 def _fallback_triage(description: str) -> dict:
     return {
@@ -259,7 +368,7 @@ def triage_issue_with_ai(
                 if raw_text.startswith("json"):
                     raw_text = raw_text[4:].strip()
 
-            return json.loads(raw_text)
+            return _sanitize_ai_triage(json.loads(raw_text), description)
 
         except Exception as e:
             if "503" in str(e) and attempt < max_retries - 1:
@@ -456,8 +565,9 @@ def health_check():
 
 
 @app.post("/api/health/test")
-def test_services():
+def test_services(authorization: Optional[str] = Header(default=None)):
     """Runs live connectivity checks against Supabase, Gemini AI, and Telegram."""
+    require_college_admin(authorization)
     results = {
         "api": {"ok": True, "detail": "FastAPI responding", "latency_ms": 0},
     }
@@ -476,7 +586,7 @@ def test_services():
         except Exception as e:
             results["database"] = {
                 "ok": False,
-                "detail": str(e)[:120],
+                "detail": f"Check failed ({type(e).__name__})",
                 "latency_ms": int((time.perf_counter() - t0) * 1000),
             }
 
@@ -485,22 +595,18 @@ def test_services():
     else:
         t0 = time.perf_counter()
         try:
-            client.models.generate_content(
-                model=GEMINI_MODEL,
-                contents="Reply with OK",
-                config=types.GenerateContentConfig(max_output_tokens=4),
-            )
+            client.models.get(model=GEMINI_MODEL)
             results["ai"] = {
                 "ok": True,
                 "model": GEMINI_MODEL,
-                "detail": f"Model {GEMINI_MODEL} responded",
+                "detail": f"Model {GEMINI_MODEL} available",
                 "latency_ms": int((time.perf_counter() - t0) * 1000),
             }
         except Exception as e:
             results["ai"] = {
                 "ok": False,
                 "model": GEMINI_MODEL,
-                "detail": str(e)[:120],
+                "detail": f"Check failed ({type(e).__name__})",
                 "latency_ms": int((time.perf_counter() - t0) * 1000),
             }
 
@@ -533,7 +639,7 @@ def test_services():
         except Exception as e:
             results["telegram"] = {
                 "ok": False,
-                "detail": str(e)[:120],
+                "detail": f"Check failed ({type(e).__name__})",
                 "latency_ms": int((time.perf_counter() - t0) * 1000),
             }
 
@@ -544,14 +650,15 @@ def test_services():
 # ==========================================
 
 @app.post("/api/auth/register")
-def register_college(body: CollegeRegister):
+def register_college(body: CollegeRegister, request: Request):
+    _check_rate_limit(request, "auth_register", max_requests=15)
     if not supabase:
         raise HTTPException(status_code=503, detail="Database credentials not configured.")
     name = body.name.strip()
     email = body.email.strip().lower()
     if len(name) < 2:
         raise HTTPException(status_code=400, detail="College name is required.")
-    if "@" not in email:
+    if not _EMAIL_RE.match(email):
         raise HTTPException(status_code=400, detail="Valid official email is required.")
     if len(body.password) < 6:
         raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
@@ -565,10 +672,8 @@ def register_college(body: CollegeRegister):
         existing_college = supabase.table("colleges").select("*").eq("id", college_id).execute()
         pw_hash = hash_password(body.password)
 
-        if existing_college.data:
+        if existing_college.data and not existing_college.data[0].get("claimed"):
             row = existing_college.data[0]
-            if row.get("claimed"):
-                raise HTTPException(status_code=409, detail="This college is already registered. Please sign in.")
             updated = (
                 supabase.table("colleges")
                 .update({
@@ -584,6 +689,15 @@ def register_college(body: CollegeRegister):
             )
             college = updated.data[0]
         else:
+            if existing_college.data:
+                for _ in range(5):
+                    candidate_id = f"{college_id[:43]}-{secrets.token_hex(2)}"
+                    check = supabase.table("colleges").select("id").eq("id", candidate_id).execute()
+                    if not check.data:
+                        college_id = candidate_id
+                        break
+                else:
+                    raise HTTPException(status_code=409, detail="Unable to allocate unique college ID. Please try again.")
             new_college = {
                 "id": college_id,
                 "name": name,
@@ -607,7 +721,8 @@ def register_college(body: CollegeRegister):
 
 
 @app.post("/api/auth/login")
-def login_college(body: CollegeLogin):
+def login_college(body: CollegeLogin, request: Request):
+    _check_rate_limit(request, "auth_login", max_requests=15)
     if not supabase:
         raise HTTPException(status_code=503, detail="Database credentials not configured.")
     email = body.email.strip().lower()
@@ -663,10 +778,7 @@ def list_colleges():
         return []
 
 
-@app.get("/api/leaderboard")
-def get_leaderboard():
-    if not supabase:
-        raise HTTPException(status_code=503, detail="Database credentials not configured.")
+def _fetch_leaderboard_data() -> tuple[list, dict]:
     try:
         colleges_res = supabase.table("colleges").select("id, name, city, claimed").execute()
         colleges = colleges_res.data or []
@@ -705,6 +817,14 @@ def get_leaderboard():
     board.sort(key=lambda x: (x["points"], x["on_time_rate"], x["verified_count"]), reverse=True)
     for idx, item in enumerate(board, start=1):
         item["rank"] = idx
+    return board, by_college
+
+
+@app.get("/api/leaderboard")
+def get_leaderboard():
+    if not supabase:
+        raise HTTPException(status_code=503, detail="Database credentials not configured.")
+    board, _ = _fetch_leaderboard_data()
     return board
 
 
@@ -713,18 +833,12 @@ def get_college_profile(college_id: str):
     if not supabase:
         raise HTTPException(status_code=503, detail="Database credentials not configured.")
 
-    board = get_leaderboard()
+    board, by_college = _fetch_leaderboard_data()
     entry = next((item for item in board if item["id"] == college_id), None)
     if not entry:
         raise HTTPException(status_code=404, detail="College not found.")
 
-    reports_res = supabase.table("reports").select("*").execute()
-    all_reports = reports_res.data or []
-    if college_id == "unassigned":
-        c_reports = [r for r in all_reports if not r.get("college_id")]
-    else:
-        c_reports = [r for r in all_reports if r.get("college_id") == college_id]
-
+    c_reports = list(by_college.get(college_id, []))
     c_reports.sort(key=lambda r: int(r.get("createdAt") or r.get("createdat") or 0), reverse=True)
     return {
         "college": {
@@ -799,10 +913,13 @@ def _resolve_or_create_college(college_id: Optional[str], college_name: Optional
 
 
 @app.post("/api/reports")
-def create_report(report_in: ReportCreate):
+def create_report(report_in: ReportCreate, request: Request):
     """Classifies issue with AI, checks for semantic duplicates, saves report, and triggers alerts."""
+    _check_rate_limit(request, "reports_create", max_requests=10)
     if not supabase:
         raise HTTPException(status_code=503, detail="Database credentials not configured.")
+
+    validated_photo = _validate_photo_data_uri(report_in.photo)
 
     college = _resolve_or_create_college(report_in.college_id, report_in.college_name)
     resolved_college_id = college["id"] if college else report_in.college_id
@@ -819,6 +936,8 @@ def create_report(report_in: ReportCreate):
         )
         if resolved_college_id:
             q = q.eq("college_id", resolved_college_id)
+        else:
+            q = q.is_("college_id", "null")
         existing = q.execute()
         candidates = existing.data or []
     except Exception as e:
@@ -860,13 +979,13 @@ def create_report(report_in: ReportCreate):
                 priority=f"{priority_str} (Escalated: {new_count} reports)",
                 location=location_label,
                 description=ai_data["summary"],
-                photo_b64=report_in.photo,
+                photo_b64=validated_photo,
                 chat_id=college_chat_id or None,
             )
         return {"merged": True, "report": dup}
 
     # 3. Create New Ticket
-    new_id = f"CF-{int(time.time()) % 100000}"
+    new_id = f"CF-{secrets.token_hex(4).upper()}"
     sla_hours = _sla_hours_for(int(ai_data.get("severity") or 2), bool(ai_data.get("safety")))
     new_report = {
         "id": new_id,
@@ -887,7 +1006,7 @@ def create_report(report_in: ReportCreate):
         "status": "Reported",
         "createdAt": current_time,
         "resolvedAt": None,
-        "photo": report_in.photo,
+        "photo": validated_photo,
         "description": report_in.description,
     }
 
@@ -909,7 +1028,7 @@ def create_report(report_in: ReportCreate):
             priority=priority_str,
             location=location_label,
             description=ai_data["summary"],
-            photo_b64=report_in.photo,
+            photo_b64=validated_photo,
             chat_id=college_chat_id or None,
         )
     else:
@@ -935,7 +1054,7 @@ def update_report_status(
 
     payload = {"status": update_data.status}
     if update_data.status == "Resolved":
-        payload["resolvedAt"] = update_data.resolvedAt or int(time.time() * 1000)
+        payload["resolvedAt"] = int(time.time() * 1000)
     else:
         payload["resolvedAt"] = None
 
@@ -944,13 +1063,16 @@ def update_report_status(
         if not response.data:
             raise HTTPException(status_code=404, detail="Report not found")
         return response.data[0]
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.post("/api/reports/{report_id}/verify")
-def verify_report(report_id: str):
+def verify_report(report_id: str, request: Request):
     """Increments the verification count for a resolved issue (capped at 3)."""
+    _check_rate_limit(request, "reports_verify", max_requests=20)
     if not supabase:
         raise HTTPException(status_code=503, detail="Database credentials not configured.")
 
@@ -961,17 +1083,11 @@ def verify_report(report_id: str):
 
         current_status = res.data[0].get("status")
         current_count = res.data[0].get("verifications") or 0
-        if current_status == "Verified Closed" or current_count >= 3:
-            if current_count > 3 or current_status != "Verified Closed":
-                updated = (
-                    supabase.table("reports")
-                    .update({"verifications": 3, "status": "Verified Closed"})
-                    .eq("id", report_id)
-                    .execute()
-                )
-                return updated.data[0]
+        if current_status == "Verified Closed":
             full = supabase.table("reports").select("*").eq("id", report_id).execute()
             return full.data[0]
+        if current_status != "Resolved":
+            raise HTTPException(status_code=400, detail="Only Resolved reports can be verified.")
 
         new_count = min(current_count + 1, 3)
         payload = {"verifications": new_count}
@@ -980,19 +1096,25 @@ def verify_report(report_id: str):
 
         updated = supabase.table("reports").update(payload).eq("id", report_id).execute()
         return updated.data[0]
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.post("/api/reports/{report_id}/flag")
-def flag_report(report_id: str):
+def flag_report(report_id: str, request: Request):
     """Marks a resolved issue as not fixed yet, reopening it and recording the flag."""
+    _check_rate_limit(request, "reports_flag", max_requests=20)
     if not supabase:
         raise HTTPException(status_code=503, detail="Database credentials not configured.")
     try:
         res = supabase.table("reports").select("*").eq("id", report_id).execute()
         if not res.data:
             raise HTTPException(status_code=404, detail="Report not found")
+        current_status = res.data[0].get("status")
+        if current_status not in ("Resolved", "Verified Closed"):
+            raise HTTPException(status_code=400, detail="Only Resolved or Verified Closed reports can be flagged.")
         current_flags = int(res.data[0].get("flag_count") or 0)
         payload = {
             "status": "In progress",
