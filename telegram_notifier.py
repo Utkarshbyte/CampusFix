@@ -3,9 +3,9 @@ import base64
 import requests
 
 
-def send_telegram_alert(issue_id: str, category: str, priority: str, location: str, description: str, photo_b64: str = None):
+def send_telegram_alert(issue_id: str, category: str, priority: str, location: str, description: str, photo_b64: str = None, chat_id: str = None):
     token = os.getenv("TELEGRAM_BOT_TOKEN")
-    chat_id = os.getenv("TELEGRAM_CHAT_ID")
+    chat_id = chat_id or os.getenv("TELEGRAM_CHAT_ID")
 
     if not token or not chat_id:
         print("Telegram alert skipped: TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID not configured.")

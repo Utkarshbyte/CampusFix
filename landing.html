@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CampusFix — Report campus issues, hold colleges accountable</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3Cpattern id='s' width='12' height='12' patternTransform='rotate(135)' patternUnits='userSpaceOnUse'%3E%3Crect width='6' height='12' fill='%23ffc21a'/%3E%3Crect x='6' width='6' height='12' fill='%230f1b2d'/%3E%3C/pattern%3E%3C/defs%3E%3Crect width='32' height='32' rx='6' fill='url(%23s)'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Lora:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/landing.css">
+</head>
+<body>
+
+  <header class="nav-wrap" id="topnav">
+    <nav class="nav" aria-label="Primary">
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true"></span>CampusFix
+      </a>
+      <div class="nav-links">
+        <a href="#how-it-works">How it works</a>
+        <a href="#leaderboard">Leaderboard</a>
+        <a href="#faq">FAQ</a>
+      </div>
+      <div class="nav-ctas">
+        <a class="btn btn-sm btn-secondary" href="/student">Student Portal</a>
+        <a class="btn btn-sm btn-primary" href="/admin">College Admin</a>
+      </div>
+    </nav>
+  </header>
+
+  <main>
+    <!-- ============ HERO + 2-SIDE PORTAL SWITCHER ============ -->
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <p class="eyebrow">Public campus accountability</p>
+          <h1>Broken campus. Fixed on the record.</h1>
+          <p class="lede">Students drop a pin and report broken infrastructure in seconds. College authorities fix it from their own queue. Tickets only close when students confirm—and every college’s speed is ranked publicly.</p>
+
+          <!-- 2 Prominent Portal Tabs right in front -->
+          <div class="portal-switch" role="tablist" aria-label="Choose your side">
+            <button type="button" class="portal-tab is-active" role="tab" aria-selected="true" data-side="student">
+              <span class="portal-kicker">For Students</span>
+              <strong>Report &amp; verify fixes</strong>
+            </button>
+            <button type="button" class="portal-tab" role="tab" aria-selected="false" data-side="admin">
+              <span class="portal-kicker">For College Authorities</span>
+              <strong>Manage queue &amp; earn rank</strong>
+            </button>
+          </div>
+
+          <div class="portal-actions" id="portal-actions-student">
+            <a class="btn btn-lg btn-primary" href="/student">Enter Student Portal</a>
+            <a class="btn btn-lg btn-secondary" href="#how-it-works">See how it works</a>
+            <p class="trust-note">No student account needed. Pick your college and drop a pin.</p>
+          </div>
+
+          <div class="portal-actions" id="portal-actions-admin" hidden>
+            <a class="btn btn-lg btn-primary" href="/admin">Open College Admin</a>
+            <a class="btn btn-lg btn-secondary" href="#how-it-works">See how scoring works</a>
+            <p class="trust-note">Each college gets a private queue, custom Telegram alerts, and public leaderboard score.</p>
+          </div>
+        </div>
+
+        <!-- Product-Forward Hero Stage -->
+        <div class="hero-stage" aria-hidden="true">
+          <div class="stage-backdrop">
+            <div class="stage-grid"></div>
+          </div>
+
+          <!-- Student Preview Window -->
+          <div class="product-window" id="preview-student">
+            <div class="win-bar">
+              <span class="dots"><i></i><i></i><i></i></span>
+              <span class="win-url">campusfix / student</span>
+              <span class="pill pill-ok">Live</span>
+            </div>
+            <div class="win-body">
+              <div class="win-head">
+                <span class="chip">Hostel Block B · Pin dropped</span>
+                <span class="pill pill-err">Critical · 12h SLA</span>
+              </div>
+              <h3>Water leaking near main staircase</h3>
+              <p class="win-meta">Triaged by Gemini AI → Plumbing &amp; Water · Alert sent to maintenance</p>
+              <div class="win-divider"></div>
+              <div class="win-verify">
+                <div>
+                  <span class="win-label">Status</span>
+                  <strong>Resolved by college · 2/3 student confirmations</strong>
+                </div>
+                <div class="win-btns">
+                  <span class="fake-btn fake-btn-accent">Confirm fix (2/3)</span>
+                  <span class="fake-btn">Not fixed</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Admin Preview Window -->
+          <div class="product-window" id="preview-admin" hidden>
+            <div class="win-bar">
+              <span class="dots"><i></i><i></i><i></i></span>
+              <span class="win-url">campusfix / admin</span>
+              <span class="pill pill-info">College Account</span>
+            </div>
+            <div class="win-body">
+              <div class="win-head">
+                <span class="chip">Rank #2 · 410 pts</span>
+                <span class="pill pill-ok">92% On-Time SLA</span>
+              </div>
+              <h3>Authority Work Queue</h3>
+              <div class="win-queue">
+                <div class="wq-row">
+                  <span><strong>Broken lab exhaust fan</strong><small>Severity 5 · 4h left in SLA</small></span>
+                  <span class="pill pill-warn">In progress</span>
+                </div>
+                <div class="wq-row">
+                  <span><strong>Main gate streetlight out</strong><small>Severity 4 · Fixed in 6.5h</small></span>
+                  <span class="pill pill-ok">Resolved (+55 pts)</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ HOW IT WORKS (SCROLL WALKTHROUGH) ============ -->
+    <section class="section section-paper" id="how-it-works">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">How it works</p>
+          <h2>From broken pipe to verified fix—with zero fake closures.</h2>
+          <p class="lede">Every step leaves a timestamped trail so students, maintenance teams, and the public see the exact same truth.</p>
+        </div>
+
+        <div class="flow-grid">
+          <article class="flow-card">
+            <span class="step-num">01</span>
+            <h3>Student drops a pin</h3>
+            <p>Select your college, snap a photo, speak in Hindi or English, and tap the map or GPS to mark the exact spot.</p>
+          </article>
+          <article class="flow-card">
+            <span class="step-num">02</span>
+            <h3>AI triages &amp; alerts</h3>
+            <p>Gemini classifies the department, severity (1–5), safety risk, and merges true duplicates—alerting the college’s Telegram immediately.</p>
+          </article>
+          <article class="flow-card">
+            <span class="step-num">03</span>
+            <h3>Authority resolves it</h3>
+            <p>College staff log into their private <code>/admin</code> queue, update progress, and mark the ticket Resolved once repaired.</p>
+          </article>
+          <article class="flow-card">
+            <span class="step-num">04</span>
+            <h3>Students confirm (3/3)</h3>
+            <p>Three student confirmations close the ticket and award leaderboard points. Clicking <strong>Not fixed</strong> reopens it at max severity and deducts points.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ COBALT SPOTLIGHT: SLA OBEDIENCE ============ -->
+    <section class="section section-accent">
+      <div class="container spotlight-grid">
+        <div>
+          <p class="eyebrow eyebrow-light">Why colleges compete</p>
+          <h2 class="serif-light">Speed matters. Honesty matters more.</h2>
+        </div>
+        <div class="scoring-rules">
+          <div class="rule-item">
+            <strong>Severity-weighted points</strong>
+            <span>Each student-verified fix earns <code>severity × 10</code> points. Critical hazards fixed properly count most.</span>
+          </div>
+          <div class="rule-item">
+            <strong>SLA obedience bonus (+15 pts)</strong>
+            <span>Critical issues have a 12h target, High 24h, Medium 48h, Low 72h. Fixing within SLA boosts your college’s On-Time %.</span>
+          </div>
+          <div class="rule-item">
+            <strong>Fake-fix penalty (-25 pts)</strong>
+            <span>If an authority marks an issue Resolved before it’s actually fixed and students flag <em>Not fixed</em>, the college loses points permanently on its profile.</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ LIVE LEADERBOARD PREVIEW ============ -->
+    <section class="section blueprint-bg" id="leaderboard">
+      <div class="container">
+        <div class="lb-head">
+          <div>
+            <p class="eyebrow">Live standings</p>
+            <h2>College Leaderboard</h2>
+            <p class="lede">Click any college in the Student Portal to inspect its SLA obedience by severity and full issue history.</p>
+          </div>
+          <a class="btn btn-primary" href="/student#leaderboard">View full leaderboard &amp; profiles</a>
+        </div>
+
+        <div class="lb-card">
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Rank</th>
+                  <th>College</th>
+                  <th>Points</th>
+                  <th>On-Time SLA</th>
+                  <th>Verified Fixes</th>
+                  <th>Avg Fix Time</th>
+                </tr>
+              </thead>
+              <tbody id="landing-lb-body">
+                <tr><td colspan="6" class="muted">Loading college standings...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ FAQ ============ -->
+    <section class="section section-paper" id="faq">
+      <div class="container faq-wrap">
+        <div class="section-head">
+          <p class="eyebrow">Questions</p>
+          <h2>Straight answers.</h2>
+        </div>
+        <div class="faq-list">
+          <details>
+            <summary>Do students need an account to report an issue?</summary>
+            <p>No. Students pick their college (or type it in if it’s not listed yet), drop a pin, and submit in seconds.</p>
+          </details>
+          <details>
+            <summary>How do colleges get their own private dashboard?</summary>
+            <p>College authorities visit <a href="/admin">/admin</a>, register with their college name and official email, and immediately get their own scoped work queue. Any student reports already submitted for that college appear automatically.</p>
+          </details>
+          <details>
+            <summary>What happens if a college marks something Resolved without fixing it?</summary>
+            <p>Students see the ticket in Live issues and can click <strong>Not fixed</strong>. That immediately reopens the ticket as Critical (Severity 5), increments the college’s permanent flag count, and deducts 25 leaderboard points.</p>
+          </details>
+          <details>
+            <summary>Can students inspect a specific college’s track record?</summary>
+            <p>Yes. Every college on the Leaderboard (and every college mentioned in reports) has a public profile showing its points, SLA obedience rate broken down by severity (1–5), average fix time, and ticket log.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ FINAL CTA ============ -->
+    <section class="section-cta">
+      <div class="container cta-banner">
+        <div>
+          <h2>Ready to put your campus on the board?</h2>
+          <p>Report a problem as a student, or claim your college’s maintenance queue.</p>
+        </div>
+        <div class="cta-btns">
+          <a class="btn btn-lg btn-light" href="/student">Student Portal</a>
+          <a class="btn btn-lg btn-outline-light" href="/admin">College Admin</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"></span>CampusFix</div>
+      <div class="footer-links">
+        <a href="/student">Student Portal</a>
+        <a href="/student#leaderboard">Leaderboard</a>
+        <a href="/admin">College Admin</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    // Sticky frosted navbar on scroll
+    const navWrap = document.getElementById('topnav');
+    const onScroll = () => navWrap.classList.toggle('is-scrolled', window.scrollY > 12);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+
+    // 2-tab Student / Admin switcher in Hero
+    const tabs = document.querySelectorAll('.portal-tab');
+    const actStudent = document.getElementById('portal-actions-student');
+    const actAdmin = document.getElementById('portal-actions-admin');
+    const prevStudent = document.getElementById('preview-student');
+    const prevAdmin = document.getElementById('preview-admin');
+
+    tabs.forEach((tab) => {
+      tab.addEventListener('click', () => {
+        const isStudent = tab.dataset.side === 'student';
+        tabs.forEach((t) => {
+          const active = t === tab;
+          t.classList.toggle('is-active', active);
+          t.setAttribute('aria-selected', String(active));
+        });
+        actStudent.hidden = !isStudent;
+        actAdmin.hidden = isStudent;
+        prevStudent.hidden = !isStudent;
+        prevAdmin.hidden = isStudent;
+      });
+    });
+
+    // Live Leaderboard Preview
+    (async function loadLandingLeaderboard() {
+      const tbody = document.getElementById('landing-lb-body');
+      try {
+        const res = await fetch('/api/leaderboard');
+        if (!res.ok) throw new Error('Bad response');
+        const rows = await res.json();
+        if (!rows.length) {
+          tbody.innerHTML = '<tr><td colspan="6" class="muted">No colleges on the board yet. Submit the first report or register a college.</td></tr>';
+          return;
+        }
+        const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        tbody.innerHTML = rows.slice(0, 6).map((c) => `
+          <tr>
+            <td><strong>#${c.rank}</strong></td>
+            <td>
+              <a class="lb-link" href="/student#college=${encodeURIComponent(c.id)}">
+                <strong>${esc(c.name)}</strong>
+                ${c.city ? `<span class="muted small"> · ${esc(c.city)}</span>` : ''}
+              </a>
+            </td>
+            <td><span class="pill pill-accent">${c.points} pts</span></td>
+            <td>${c.verified_count ? `${c.on_time_rate}%` : '—'}</td>
+            <td>${c.verified_count} / ${c.total_reports}</td>
+            <td>${c.avg_fix_hours !== null ? `${c.avg_fix_hours} h` : '—'}</td>
+          </tr>
+        `).join('');
+      } catch (e) {
+        tbody.innerHTML = '<tr><td colspan="6" class="muted">Leaderboard loads when backend is connected.</td></tr>';
+      }
+    })();
+  </script>
+</body>
+</html>

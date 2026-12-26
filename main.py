@@ -1,13 +1,17 @@
 import os
-import sys
+import re
+import hmac
 import json
 import time
+import base64
+import hashlib
+import secrets
 import requests
 from pathlib import Path
 from typing import Optional, Literal
 from google import genai
 from google.genai import types
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Header, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -19,28 +23,24 @@ try:
 except ImportError:
     pass
 
-# Base directory for resolving static assets
 BASE_DIR = Path(__file__).resolve().parent
 
-# Telegram alert helper
 from telegram_notifier import send_telegram_alert
 
 # ==========================================
 # Configuration & Setup
 # ==========================================
 
-app = FastAPI(title="CampusFix AI Backend")
+app = FastAPI(title="CampusFix API")
 
-# Allow frontend requests
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"], 
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# Initialize the Gemini SDK
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 client = (
@@ -49,7 +49,6 @@ client = (
     else None
 )
 
-# Initialize Supabase
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 
@@ -60,6 +59,78 @@ if SUPABASE_URL and SUPABASE_KEY:
     except Exception as e:
         print(f"Supabase connection warning: {e}")
 
+ADMIN_TOKEN_SECRET = os.getenv("ADMIN_TOKEN_SECRET") or secrets.token_hex(32)
+TOKEN_TTL_SECONDS = 60 * 60 * 24 * 7  # 7 days
+
+# ==========================================
+# Security Helpers (scrypt + HMAC Tokens)
+# ==========================================
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    dk = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=16384, r=8, p=1)
+    return f"scrypt${base64.b64encode(salt).decode()}${base64.b64encode(dk).decode()}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        algo, salt_b64, dk_b64 = stored.split("$", 2)
+        if algo != "scrypt":
+            return False
+        salt = base64.b64decode(salt_b64)
+        expected = base64.b64decode(dk_b64)
+        dk = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=16384, r=8, p=1)
+        return hmac.compare_digest(dk, expected)
+    except Exception:
+        return False
+
+
+def create_admin_token(college_id: str, email: str) -> str:
+    payload = {
+        "cid": college_id,
+        "email": email,
+        "exp": int(time.time()) + TOKEN_TTL_SECONDS,
+    }
+    raw = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
+    sig = hmac.new(ADMIN_TOKEN_SECRET.encode(), raw.encode(), hashlib.sha256).hexdigest()
+    return f"{raw}.{sig}"
+
+
+def decode_admin_token(token: str) -> Optional[dict]:
+    try:
+        raw, sig = token.split(".", 1)
+        expected_sig = hmac.new(ADMIN_TOKEN_SECRET.encode(), raw.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expected_sig):
+            return None
+        padded = raw + "=" * (-len(raw) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded).decode())
+        if payload.get("exp", 0) < int(time.time()):
+            return None
+        return payload
+    except Exception:
+        return None
+
+
+def require_college_admin(authorization: Optional[str]) -> dict:
+    if not supabase:
+        raise HTTPException(status_code=503, detail="Database credentials not configured.")
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Admin sign-in required.")
+    token = authorization.split(" ", 1)[1].strip()
+    payload = decode_admin_token(token)
+    if not payload or not payload.get("cid"):
+        raise HTTPException(status_code=401, detail="Invalid or expired session. Please sign in again.")
+
+    res = supabase.table("colleges").select("id, name, city, email, telegram_chat_id, claimed").eq("id", payload["cid"]).execute()
+    if not res.data:
+        raise HTTPException(status_code=401, detail="College account not found.")
+    return res.data[0]
+
+
+def slugify_college(name: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-")
+    return slug[:48] or f"college-{int(time.time()) % 10000}"
+
 # ==========================================
 # Pydantic Schemas
 # ==========================================
@@ -68,16 +139,37 @@ class ReportCreate(BaseModel):
     description: str
     location: str
     room: Optional[str] = ""
+    photo: Optional[str] = None
     lat: Optional[float] = None
     lng: Optional[float] = None
-    photo: Optional[str] = None
+    college_id: Optional[str] = None
+    college_name: Optional[str] = None
+
 
 class ReportStatusUpdate(BaseModel):
     status: Literal["Reported", "Assigned", "In progress", "Resolved", "Verified Closed"]
     resolvedAt: Optional[int] = None
 
+
+class CollegeRegister(BaseModel):
+    name: str
+    city: Optional[str] = ""
+    email: str
+    password: str
+    telegram_chat_id: Optional[str] = ""
+
+
+class CollegeLogin(BaseModel):
+    email: str
+    password: str
+
+
+class CollegeSettingsUpdate(BaseModel):
+    city: Optional[str] = None
+    telegram_chat_id: Optional[str] = None
+
 # ==========================================
-# Helper Functions
+# AI Triage & Scoring Helpers
 # ==========================================
 
 def _fallback_triage(description: str) -> dict:
@@ -155,7 +247,6 @@ def triage_issue_with_ai(
             )
 
             raw_text = response.text.strip()
-
             if raw_text.startswith("```"):
                 raw_text = raw_text.strip("`")
                 if raw_text.startswith("json"):
@@ -173,33 +264,169 @@ def triage_issue_with_ai(
             print(f"AI Triage Fallback Triggered: {e}")
             return _fallback_triage(description)
 
+
+def _sla_hours_for(severity: int, safety: bool) -> int:
+    if safety or severity >= 5:
+        return 12
+    if severity == 4:
+        return 24
+    if severity == 3:
+        return 48
+    return 72
+
+
+def _compute_college_stats(college_reports: list, now_ms: Optional[int] = None) -> dict:
+    now_ms = now_ms or int(time.time() * 1000)
+    points = 0
+    verified_count = 0
+    resolved_pending_count = 0
+    open_count = 0
+    overdue_count = 0
+    on_time_count = 0
+    total_flags = 0
+    fix_hours_list = []
+
+    by_severity = {
+        s: {"severity": s, "total": 0, "verified": 0, "on_time": 0, "fix_hours": []}
+        for s in range(5, 0, -1)
+    }
+
+    for r in college_reports:
+        sev = int(r.get("severity") or 2)
+        sev = max(1, min(5, sev))
+        safety = bool(r.get("safety"))
+        sla = int(r.get("sla_hours") or _sla_hours_for(sev, safety))
+        status = r.get("status") or "Reported"
+        created_at = int(r.get("createdAt") or r.get("createdat") or now_ms)
+        resolved_at = r.get("resolvedAt") or r.get("resolvedat")
+        flags = int(r.get("flag_count") or 0)
+
+        total_flags += flags
+        points -= flags * 25
+        by_severity[sev]["total"] += 1
+
+        if status == "Verified Closed":
+            verified_count += 1
+            by_severity[sev]["verified"] += 1
+            points += sev * 10
+            if resolved_at:
+                hrs = max(0.1, (int(resolved_at) - created_at) / 3600000.0)
+                fix_hours_list.append(hrs)
+                by_severity[sev]["fix_hours"].append(hrs)
+                if hrs <= sla:
+                    on_time_count += 1
+                    by_severity[sev]["on_time"] += 1
+                    points += 15
+        elif status == "Resolved":
+            resolved_pending_count += 1
+            points += sev * 3
+            if resolved_at:
+                hrs = max(0.1, (int(resolved_at) - created_at) / 3600000.0)
+                fix_hours_list.append(hrs)
+                by_severity[sev]["fix_hours"].append(hrs)
+        else:
+            open_count += 1
+            hrs_open = (now_ms - created_at) / 3600000.0
+            if hrs_open > sla:
+                overdue_count += 1
+                points -= 10
+
+    total_reports = len(college_reports)
+    on_time_rate = round((on_time_count / verified_count) * 100) if verified_count else 0
+    avg_fix_hours = round(sum(fix_hours_list) / len(fix_hours_list), 1) if fix_hours_list else None
+
+    severity_breakdown = []
+    for s in range(5, 0, -1):
+        row = by_severity[s]
+        v = row["verified"]
+        fh = row["fix_hours"]
+        severity_breakdown.append({
+            "severity": s,
+            "total": row["total"],
+            "verified": v,
+            "on_time": row["on_time"],
+            "on_time_rate": round((row["on_time"] / v) * 100) if v else None,
+            "avg_fix_hours": round(sum(fh) / len(fh), 1) if fh else None,
+        })
+
+    return {
+        "points": points,
+        "total_reports": total_reports,
+        "open_count": open_count,
+        "resolved_pending_count": resolved_pending_count,
+        "verified_count": verified_count,
+        "flag_count": total_flags,
+        "overdue_count": overdue_count,
+        "on_time_count": on_time_count,
+        "on_time_rate": on_time_rate,
+        "avg_fix_hours": avg_fix_hours,
+        "by_severity": severity_breakdown,
+    }
+
+
+def _safe_insert_report(new_report: dict) -> dict:
+    try:
+        supabase.table("reports").insert(new_report).execute()
+        return new_report
+    except Exception as e:
+        err_lower = str(e).lower()
+        optional_cols = ("lat", "lng", "college_id", "flag_count", "sla_hours")
+        if "pgrst204" in err_lower or any(col in err_lower for col in optional_cols):
+            print(f"Supabase Insert Warning (retrying with core columns): {e}")
+            core = {k: v for k, v in new_report.items() if k not in optional_cols}
+            supabase.table("reports").insert(core).execute()
+            return core
+        raise
+
 # ==========================================
-# Static Frontend Routes (for Vercel & Local)
+# Static Frontend Routes
 # ==========================================
 
+def _serve_file(filename: str, media_type: Optional[str] = None):
+    path = BASE_DIR / filename
+    if path.exists():
+        return FileResponse(path, media_type=media_type)
+    raise HTTPException(status_code=404, detail=f"{filename} not found")
+
+
 @app.get("/")
-def serve_index():
-    index_file = BASE_DIR / "index.html"
-    if index_file.exists():
-        return FileResponse(index_file)
-    return {"message": "CampusFix API running"}
+def serve_landing():
+    if (BASE_DIR / "landing.html").exists():
+        return FileResponse(BASE_DIR / "landing.html")
+    return _serve_file("index.html")
+
+
+@app.get("/student")
+def serve_student():
+    return _serve_file("index.html")
+
+
+@app.get("/admin")
+def serve_admin():
+    return _serve_file("admin.html")
+
 
 @app.get("/style.css")
 def serve_css():
-    css_file = BASE_DIR / "style.css"
-    if css_file.exists():
-        return FileResponse(css_file, media_type="text/css")
-    raise HTTPException(status_code=404, detail="style.css not found")
+    return _serve_file("style.css", media_type="text/css")
+
+
+@app.get("/landing.css")
+def serve_landing_css():
+    return _serve_file("landing.css", media_type="text/css")
+
 
 @app.get("/script.js")
 def serve_js():
-    js_file = BASE_DIR / "script.js"
-    if js_file.exists():
-        return FileResponse(js_file, media_type="application/javascript")
-    raise HTTPException(status_code=404, detail="script.js not found")
+    return _serve_file("script.js", media_type="application/javascript")
+
+
+@app.get("/admin.js")
+def serve_admin_js():
+    return _serve_file("admin.js", media_type="application/javascript")
 
 # ==========================================
-# API Endpoints
+# Health & Service Check Endpoints
 # ==========================================
 
 @app.get("/api")
@@ -222,7 +449,6 @@ def test_services():
         "api": {"ok": True, "detail": "FastAPI responding", "latency_ms": 0},
     }
 
-    # 1. Supabase Database check
     if not supabase:
         results["database"] = {"ok": False, "detail": "SUPABASE_URL or SUPABASE_KEY missing", "latency_ms": 0}
     else:
@@ -241,7 +467,6 @@ def test_services():
                 "latency_ms": int((time.perf_counter() - t0) * 1000),
             }
 
-    # 2. Gemini AI check
     if not client:
         results["ai"] = {"ok": False, "model": GEMINI_MODEL, "detail": "GEMINI_API_KEY missing", "latency_ms": 0}
     else:
@@ -266,7 +491,6 @@ def test_services():
                 "latency_ms": int((time.perf_counter() - t0) * 1000),
             }
 
-    # 3. Telegram Bot check
     token = os.getenv("TELEGRAM_BOT_TOKEN")
     chat_id = os.getenv("TELEGRAM_CHAT_ID")
     if not token or not chat_id:
@@ -302,33 +526,287 @@ def test_services():
 
     return results
 
-@app.get("/api/reports")
-def get_reports():
-    """Fetches all reports from Supabase."""
+# ==========================================
+# College Auth & Account Endpoints
+# ==========================================
+
+@app.post("/api/auth/register")
+def register_college(body: CollegeRegister):
+    if not supabase:
+        raise HTTPException(status_code=503, detail="Database credentials not configured.")
+    name = body.name.strip()
+    email = body.email.strip().lower()
+    if len(name) < 2:
+        raise HTTPException(status_code=400, detail="College name is required.")
+    if "@" not in email:
+        raise HTTPException(status_code=400, detail="Valid official email is required.")
+    if len(body.password) < 6:
+        raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
+
+    try:
+        existing_email = supabase.table("colleges").select("id").eq("email", email).execute()
+        if existing_email.data:
+            raise HTTPException(status_code=409, detail="An account with this email already exists.")
+
+        college_id = slugify_college(name)
+        existing_college = supabase.table("colleges").select("*").eq("id", college_id).execute()
+        pw_hash = hash_password(body.password)
+
+        if existing_college.data:
+            row = existing_college.data[0]
+            if row.get("claimed"):
+                raise HTTPException(status_code=409, detail="This college is already registered. Please sign in.")
+            updated = (
+                supabase.table("colleges")
+                .update({
+                    "name": name,
+                    "city": (body.city or row.get("city") or "").strip(),
+                    "email": email,
+                    "password_hash": pw_hash,
+                    "telegram_chat_id": (body.telegram_chat_id or "").strip(),
+                    "claimed": True,
+                })
+                .eq("id", college_id)
+                .execute()
+            )
+            college = updated.data[0]
+        else:
+            new_college = {
+                "id": college_id,
+                "name": name,
+                "city": (body.city or "").strip(),
+                "email": email,
+                "password_hash": pw_hash,
+                "telegram_chat_id": (body.telegram_chat_id or "").strip(),
+                "claimed": True,
+                "created_at": int(time.time() * 1000),
+            }
+            created = supabase.table("colleges").insert(new_college).execute()
+            college = created.data[0]
+
+        token = create_admin_token(college["id"], email)
+        safe_college = {k: v for k, v in college.items() if k != "password_hash"}
+        return {"token": token, "college": safe_college}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Registration failed: {e}")
+
+
+@app.post("/api/auth/login")
+def login_college(body: CollegeLogin):
+    if not supabase:
+        raise HTTPException(status_code=503, detail="Database credentials not configured.")
+    email = body.email.strip().lower()
+    try:
+        res = supabase.table("colleges").select("*").eq("email", email).execute()
+        if not res.data:
+            raise HTTPException(status_code=401, detail="Invalid email or password.")
+        college = res.data[0]
+        if not college.get("password_hash") or not verify_password(body.password, college["password_hash"]):
+            raise HTTPException(status_code=401, detail="Invalid email or password.")
+        token = create_admin_token(college["id"], email)
+        safe_college = {k: v for k, v in college.items() if k != "password_hash"}
+        return {"token": token, "college": safe_college}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/auth/me")
+def get_me(authorization: Optional[str] = Header(default=None)):
+    college = require_college_admin(authorization)
+    return {"college": college}
+
+
+@app.patch("/api/auth/college")
+def update_college_settings(body: CollegeSettingsUpdate, authorization: Optional[str] = Header(default=None)):
+    college = require_college_admin(authorization)
+    payload = {}
+    if body.city is not None:
+        payload["city"] = body.city.strip()
+    if body.telegram_chat_id is not None:
+        payload["telegram_chat_id"] = body.telegram_chat_id.strip()
+    if not payload:
+        return {"college": college}
+    updated = supabase.table("colleges").update(payload).eq("id", college["id"]).execute()
+    row = updated.data[0]
+    return {"college": {k: v for k, v in row.items() if k != "password_hash"}}
+
+# ==========================================
+# Colleges, Leaderboard & Profile Endpoints
+# ==========================================
+
+@app.get("/api/colleges")
+def list_colleges():
     if not supabase:
         raise HTTPException(status_code=503, detail="Database credentials not configured.")
     try:
-        response = supabase.table("reports").select("*").execute()
+        res = supabase.table("colleges").select("id, name, city, claimed").order("name").execute()
+        return res.data or []
+    except Exception as e:
+        print(f"Colleges lookup warning: {e}")
+        return []
+
+
+@app.get("/api/leaderboard")
+def get_leaderboard():
+    if not supabase:
+        raise HTTPException(status_code=503, detail="Database credentials not configured.")
+    try:
+        colleges_res = supabase.table("colleges").select("id, name, city, claimed").execute()
+        colleges = colleges_res.data or []
+    except Exception as e:
+        print(f"Leaderboard colleges warning: {e}")
+        colleges = []
+
+    try:
+        reports_res = supabase.table("reports").select("*").execute()
+        all_reports = reports_res.data or []
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+    by_college = {}
+    for r in all_reports:
+        cid = r.get("college_id") or "unassigned"
+        by_college.setdefault(cid, []).append(r)
+
+    known_ids = {c["id"] for c in colleges}
+    if "unassigned" in by_college and "unassigned" not in known_ids:
+        colleges.append({"id": "unassigned", "name": "General Campus", "city": "", "claimed": False})
+
+    now_ms = int(time.time() * 1000)
+    board = []
+    for c in colleges:
+        c_reports = by_college.get(c["id"], [])
+        stats = _compute_college_stats(c_reports, now_ms)
+        board.append({
+            "id": c["id"],
+            "name": c["name"],
+            "city": c.get("city") or "",
+            "claimed": bool(c.get("claimed")),
+            **stats,
+        })
+
+    board.sort(key=lambda x: (x["points"], x["on_time_rate"], x["verified_count"]), reverse=True)
+    for idx, item in enumerate(board, start=1):
+        item["rank"] = idx
+    return board
+
+
+@app.get("/api/colleges/{college_id}")
+def get_college_profile(college_id: str):
+    if not supabase:
+        raise HTTPException(status_code=503, detail="Database credentials not configured.")
+
+    board = get_leaderboard()
+    entry = next((item for item in board if item["id"] == college_id), None)
+    if not entry:
+        raise HTTPException(status_code=404, detail="College not found.")
+
+    reports_res = supabase.table("reports").select("*").execute()
+    all_reports = reports_res.data or []
+    if college_id == "unassigned":
+        c_reports = [r for r in all_reports if not r.get("college_id")]
+    else:
+        c_reports = [r for r in all_reports if r.get("college_id") == college_id]
+
+    c_reports.sort(key=lambda r: int(r.get("createdAt") or r.get("createdat") or 0), reverse=True)
+    return {
+        "college": {
+            "id": entry["id"],
+            "name": entry["name"],
+            "city": entry["city"],
+            "claimed": entry["claimed"],
+            "rank": entry["rank"],
+        },
+        "stats": entry,
+        "reports": c_reports[:30],
+    }
+
+# ==========================================
+# Reports & Admin Queue Endpoints
+# ==========================================
+
+@app.get("/api/reports")
+def get_reports(college_id: Optional[str] = Query(default=None)):
+    """Fetches reports from Supabase, optionally filtered by college_id."""
+    if not supabase:
+        raise HTTPException(status_code=503, detail="Database credentials not configured.")
+    try:
+        query = supabase.table("reports").select("*")
+        if college_id:
+            query = query.eq("college_id", college_id)
+        response = query.execute()
         return response.data
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+
+@app.get("/api/admin/reports")
+def get_admin_reports(authorization: Optional[str] = Header(default=None)):
+    """Fetches reports strictly for the authenticated college admin."""
+    college = require_college_admin(authorization)
+    try:
+        response = supabase.table("reports").select("*").eq("college_id", college["id"]).execute()
+        return response.data
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+def _resolve_or_create_college(college_id: Optional[str], college_name: Optional[str]) -> Optional[dict]:
+    if not supabase:
+        return None
+    if college_id:
+        try:
+            res = supabase.table("colleges").select("id, name, telegram_chat_id").eq("id", college_id).execute()
+            if res.data:
+                return res.data[0]
+        except Exception:
+            pass
+    if college_name and college_name.strip():
+        name = college_name.strip()
+        cid = slugify_college(name)
+        try:
+            res = supabase.table("colleges").select("id, name, telegram_chat_id").eq("id", cid).execute()
+            if res.data:
+                return res.data[0]
+            created = supabase.table("colleges").insert({
+                "id": cid,
+                "name": name,
+                "city": "",
+                "claimed": False,
+                "created_at": int(time.time() * 1000),
+            }).execute()
+            return created.data[0]
+        except Exception as e:
+            print(f"College auto-create warning: {e}")
+    return None
+
+
 @app.post("/api/reports")
 def create_report(report_in: ReportCreate):
-    """Classifies issue with AI, checks for duplicates, saves report, and triggers alerts."""
+    """Classifies issue with AI, checks for semantic duplicates, saves report, and triggers alerts."""
     if not supabase:
         raise HTTPException(status_code=503, detail="Database credentials not configured.")
 
-    # 1. Fetch open candidate tickets at the same location for AI duplicate matching
+    college = _resolve_or_create_college(report_in.college_id, report_in.college_name)
+    resolved_college_id = college["id"] if college else report_in.college_id
+    college_chat_id = college.get("telegram_chat_id") if college else None
+
+    # 1. Fetch open candidate tickets at the same location (+ college if set)
     candidates = []
     try:
-        existing = (
+        q = (
             supabase.table("reports")
             .select("*")
             .eq("location", report_in.location)
             .not_.in_("status", ["Resolved", "Verified Closed"])
-            .execute()
         )
+        if resolved_college_id:
+            q = q.eq("college_id", resolved_college_id)
+        existing = q.execute()
         candidates = existing.data or []
     except Exception as e:
         print(f"Candidate lookup error: {e}")
@@ -363,14 +841,17 @@ def create_report(report_in: ReportCreate):
                 priority=f"{priority_str} (Escalated: {new_count} reports)",
                 location=location_label,
                 description=ai_data["summary"],
-                photo_b64=report_in.photo
+                photo_b64=report_in.photo,
+                chat_id=college_chat_id or None,
             )
         return {"merged": True, "report": dup}
 
     # 3. Create New Ticket
-    new_id = f"CF-{int(time.time()) % 100000}" 
+    new_id = f"CF-{int(time.time()) % 100000}"
+    sla_hours = _sla_hours_for(int(ai_data.get("severity") or 2), bool(ai_data.get("safety")))
     new_report = {
         "id": new_id,
+        "college_id": resolved_college_id,
         "summary": ai_data["summary"],
         "category": ai_data["category"],
         "dept": ai_data["dept"],
@@ -382,31 +863,21 @@ def create_report(report_in: ReportCreate):
         "lng": report_in.lng,
         "reports": 1,
         "verifications": 0,
+        "flag_count": 0,
+        "sla_hours": sla_hours,
         "status": "Reported",
         "createdAt": current_time,
         "resolvedAt": None,
         "photo": report_in.photo,
-        "description": report_in.description
+        "description": report_in.description,
     }
-    
+
     try:
-        supabase.table("reports").insert(new_report).execute()
+        new_report = _safe_insert_report(new_report)
         print(f"--> Saved new ticket {new_id} to Supabase")
     except Exception as e:
-        err_lower = str(e).lower()
-        if "pgrst204" in err_lower or "lat" in err_lower or "lng" in err_lower:
-            print(f"Supabase Insert Warning (retrying without lat/lng): {e}")
-            fallback_report = {k: v for k, v in new_report.items() if k not in ("lat", "lng")}
-            try:
-                supabase.table("reports").insert(fallback_report).execute()
-                new_report = fallback_report
-                print(f"--> Saved new ticket {new_id} to Supabase (without lat/lng)")
-            except Exception as retry_err:
-                print(f"Supabase Insert Error: {retry_err}")
-                raise HTTPException(status_code=500, detail=f"Failed to save report: {retry_err}")
-        else:
-            print(f"Supabase Insert Error: {e}")
-            raise HTTPException(status_code=500, detail=f"Failed to save report: {e}")
+        print(f"Supabase Insert Error: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to save report: {e}")
 
     # 4. Telegram Alert for High Urgency or Safety Risks
     if ai_data["safety"] or ai_data["severity"] >= 4:
@@ -419,18 +890,29 @@ def create_report(report_in: ReportCreate):
             priority=priority_str,
             location=location_label,
             description=ai_data["summary"],
-            photo_b64=report_in.photo
+            photo_b64=report_in.photo,
+            chat_id=college_chat_id or None,
         )
     else:
         print("--> Normal priority issue. Skipping Telegram alert.")
 
     return {"merged": False, "report": new_report}
 
+
 @app.patch("/api/reports/{report_id}")
-def update_report_status(report_id: str, update_data: ReportStatusUpdate):
-    """Updates status and resolution timestamp."""
-    if not supabase:
-        raise HTTPException(status_code=503, detail="Database credentials not configured.")
+def update_report_status(
+    report_id: str,
+    update_data: ReportStatusUpdate,
+    authorization: Optional[str] = Header(default=None),
+):
+    """Updates status and resolution timestamp (college admin auth required)."""
+    college = require_college_admin(authorization)
+
+    existing = supabase.table("reports").select("id, college_id").eq("id", report_id).execute()
+    if not existing.data:
+        raise HTTPException(status_code=404, detail="Report not found")
+    if existing.data[0].get("college_id") != college["id"]:
+        raise HTTPException(status_code=403, detail="You can only update reports for your own college.")
 
     payload = {"status": update_data.status}
     if update_data.status == "Resolved":
@@ -446,18 +928,18 @@ def update_report_status(report_id: str, update_data: ReportStatusUpdate):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+
 @app.post("/api/reports/{report_id}/verify")
 def verify_report(report_id: str):
-    """Increments the verification count for a resolved issue."""
+    """Increments the verification count for a resolved issue (capped at 3)."""
     if not supabase:
         raise HTTPException(status_code=503, detail="Database credentials not configured.")
-    
+
     try:
-        # Fetch current verifications
         res = supabase.table("reports").select("verifications, status").eq("id", report_id).execute()
         if not res.data:
             raise HTTPException(status_code=404, detail="Report not found")
-            
+
         current_status = res.data[0].get("status")
         current_count = res.data[0].get("verifications") or 0
         if current_status == "Verified Closed" or current_count >= 3:
@@ -474,7 +956,6 @@ def verify_report(report_id: str):
 
         new_count = min(current_count + 1, 3)
         payload = {"verifications": new_count}
-        # Automatically close the ticket when 3 students confirm it
         if new_count >= 3:
             payload["status"] = "Verified Closed"
 
@@ -483,22 +964,38 @@ def verify_report(report_id: str):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+
 @app.post("/api/reports/{report_id}/flag")
 def flag_report(report_id: str):
-    """Flags a fake resolution, reopening the ticket with critical severity."""
+    """Marks a resolved issue as not fixed yet, reopening it and recording the flag."""
     if not supabase:
         raise HTTPException(status_code=503, detail="Database credentials not configured.")
     try:
+        res = supabase.table("reports").select("*").eq("id", report_id).execute()
+        if not res.data:
+            raise HTTPException(status_code=404, detail="Report not found")
+        current_flags = int(res.data[0].get("flag_count") or 0)
         payload = {
             "status": "In progress",
-            "verifications": 0,                             
-            "severity": 5,  # Automatically escalate to maximum severity
-            "resolvedAt": None
+            "verifications": 0,
+            "severity": 5,
+            "resolvedAt": None,
+            "flag_count": current_flags + 1,
         }
-        updated = supabase.table("reports").update(payload).eq("id", report_id).execute()
-        return updated.data[0]
+        try:
+            updated = supabase.table("reports").update(payload).eq("id", report_id).execute()
+            return updated.data[0]
+        except Exception as col_err:
+            if "flag_count" in str(col_err).lower() or "pgrst204" in str(col_err).lower():
+                payload.pop("flag_count", None)
+                updated = supabase.table("reports").update(payload).eq("id", report_id).execute()
+                return updated.data[0]
+            raise
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
 
 if __name__ == "__main__":
     import uvicorn

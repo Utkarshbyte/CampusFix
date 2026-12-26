@@ -73,8 +73,8 @@ async function loadReports() {
         initMap();
         renderIssues();
       }
-      if ($('#view-dashboard').classList.contains('is-active')) {
-        renderDashboard();
+      if ($('#view-leaderboard')?.classList.contains('is-active')) {
+        renderLeaderboard();
       }
       return;
     } catch (err) {
@@ -114,13 +114,6 @@ function badge(p, lv) {
  
 /* ---------- 4a. NAVIGATION ---------- */
 function showView(name) {
-  if (name === 'dashboard') {
-    const pwd = prompt("Enter staff password:");
-    if (pwd !== "admin123") { // Change this to your preferred password
-      toast("Incorrect password");
-      return;
-    }
-  }
   const viewId = name === 'fixed' ? 'issues' : name;
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('is-active', v.id === 'view-' + viewId));
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('is-active', t.dataset.view === name));
@@ -147,18 +140,12 @@ function showView(name) {
     if (!reports.length) loadReports();
     setTimeout(() => map && map.invalidateSize(), 50);
   }
-  if (name === 'dashboard') renderDashboard();
+  if (name === 'leaderboard') renderLeaderboard();
   window.scrollTo({ top: 0 });
 }
 // Listen for tab clicks
 document.querySelectorAll('.tab').forEach((t) => {
   t.addEventListener('click', () => showView(t.dataset.view));
-});
-
-// Listen for CampusFix logo clicks (routes to home)
-document.querySelector('.brand').addEventListener('click', (e) => {
-  e.preventDefault();
-  showView('report');
 });
 /* ---------- 4b. REPORT FORM ---------- */
 let photoData = null;
@@ -262,7 +249,38 @@ function initReportMap() {
   });
 }
 
+let colleges = [];
+
+async function loadColleges() {
+  try {
+    const res = await fetch(`${API_BASE}/api/colleges`);
+    if (!res.ok) return;
+    colleges = await res.json();
+    const sel = $('#college-select');
+    const filterSel = $('#filter-college');
+    if (sel) {
+      const current = sel.value;
+      sel.innerHTML = '<option value="">Choose your college</option>' +
+        colleges.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}${c.city ? ' (' + esc(c.city) + ')' : ''}</option>`).join('') +
+        '<option value="__other__">+ Other college (type name)</option>';
+      if (current) sel.value = current;
+    }
+    if (filterSel) {
+      const currentF = filterSel.value || 'all';
+      filterSel.innerHTML = '<option value="all">All colleges</option>' +
+        colleges.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+      filterSel.value = currentF;
+    }
+  } catch (_) {}
+}
+
 function setupForm() {
+  const collegeSel = $('#college-select');
+  const customWrap = $('#college-custom-wrap');
+  collegeSel?.addEventListener('change', () => {
+    if (customWrap) customWrap.hidden = collegeSel.value !== '__other__';
+  });
+
   $('#location').innerHTML = '<option value="">Choose a place</option>' +
     LOCATIONS.map((l) => `<option>${esc(l.name)}</option>`).join('');
  
@@ -383,6 +401,16 @@ async function onSubmit(e) {
   const room = $('#room').value.trim();
   const err = $('#form-error');
  
+  const collegeSel = $('#college-select');
+  const collegeVal = collegeSel ? collegeSel.value : '';
+  const collegeCustom = $('#college-custom')?.value.trim() || '';
+  const college_id = collegeVal && collegeVal !== '__other__' ? collegeVal : null;
+  const college_name = collegeVal === '__other__' ? collegeCustom : null;
+
+  if (!college_id && !college_name) {
+    err.textContent = 'Select your college or enter its name.';
+    return;
+  }
   if (description.length < 5) { err.textContent = 'Describe the problem in a few words.'; return; }
   if (!location) { err.textContent = 'Choose where the problem is.'; return; }
   err.textContent = '';
@@ -399,17 +427,20 @@ async function onSubmit(e) {
     photo: photoData,
     lat: selectedLat,
     lng: selectedLng,
+    college_id,
+    college_name,
   });
+  if (college_name) loadColleges();
   showResult(outcome);
 }
  
-async function createReport({ description, location, room, photo, lat, lng }) {
+async function createReport({ description, location, room, photo, lat, lng, college_id, college_name }) {
   if (!USE_MOCK) {
     try {
       const res = await fetch(`${API_BASE}/api/reports`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ description, location, room, photo, lat, lng }),
+        body: JSON.stringify({ description, location, room, photo, lat, lng, college_id, college_name }),
       });
       if (!res.ok) throw new Error('Bad response');
       const data = await res.json();
@@ -507,6 +538,7 @@ function fitAllPins({ quiet = false } = {}) {
  
 function visibleReports() {
   const s = $('#filter-status').value;
+  const col = $('#filter-college')?.value || 'all';
   const c = $('#filter-category').value;
   return (reports || [])
     .filter((r) => {
@@ -515,6 +547,7 @@ function visibleReports() {
       if (s === 'fixed') return r.status === 'Verified Closed';
       return r.status === s;
     })
+    .filter((r) => col === 'all' || r.college_id === col)
     .filter((r) => c === 'all' || r.category === c)
     .sort((a, b) => priority(b) - priority(a));
 }
@@ -620,6 +653,7 @@ function setupIssues() {
   $('#filter-category').innerHTML = '<option value="all">All categories</option>' + catOptions.map((c) => `<option>${esc(c)}</option>`).join('');
   
   $('#filter-status').addEventListener('change', renderIssues);
+  $('#filter-college')?.addEventListener('change', renderIssues);
   $('#filter-category').addEventListener('change', renderIssues);
 
   $('#fit-pins-btn')?.addEventListener('click', () => fitAllPins());
@@ -670,93 +704,127 @@ function setupIssues() {
   });
 }
  
-/* ---------- 4d. STAFF DASHBOARD ---------- */
-function renderDashboard() {
-  const open = reports.filter((r) => r.status !== 'Resolved' && r.status !== 'Verified Closed');
-  const critical = open.filter((r) => level(priority(r)) === 'critical');
-  
-  // FIX: handle lowercase resolvedat 
-  const resolved = reports.filter((r) => (r.status === 'Resolved' || r.status === 'Verified Closed') && getResolvedAt(r));
-  const avg = resolved.length
-    ? resolved.reduce((sum, r) => sum + (getResolvedAt(r) - getCreatedAt(r)) / 3600000, 0) / resolved.length : 0;
-  
-  const weekAgo = Date.now() - 7 * 24 * 3600000;
-  const doneThisWeek = resolved.filter((r) => getResolvedAt(r) > weekAgo).length;
- 
-  $('#stats').innerHTML = `
-    <div class="stat"><span class="stat-num">${open.length}</span><span class="stat-label">Open issues</span></div>
-    <div class="stat ${critical.length ? 'is-alert' : ''}"><span class="stat-num">${critical.length}</span><span class="stat-label">Critical right now</span></div>
-    <div class="stat"><span class="stat-num">${avg ? avg.toFixed(1) + ' h' : '-'}</span><span class="stat-label">Average time to fix</span></div>
-    <div class="stat"><span class="stat-num">${doneThisWeek}</span><span class="stat-label">Fixed this week</span></div>`;
- 
-  const counts = {};
-  open.forEach((r) => { counts[r.category] = (counts[r.category] || 0) + 1; });
-  const rows = Object.entries(counts).sort((a, b) => b[1] - a[1]);
-  const max = rows.length ? rows[0][1] : 1;
-  $('#bars').innerHTML = rows.length
-    ? rows.map(([name, n]) => `
-        <div class="bar-row"><span>${esc(name)}</span>
-          <div class="bar-track"><div class="bar-fill" style="width:${(n / max) * 100}%"></div></div><b>${n}</b></div>`).join('')
-    : '<p class="muted">Nothing open. Good news.</p>';
- 
-  const groups = {};
-  reports.forEach((r) => {
-    const key = r.location + '|' + r.category;
-    groups[key] = groups[key] || { location: r.location, category: r.category, n: 0 };
-    groups[key].n += 1;
-  });
-  const hot = Object.values(groups).filter((g) => g.n >= 2).sort((a, b) => b.n - a.n);
-  $('#hotspots').innerHTML = hot.length
-    ? hot.map((g) => `<div class="hot"><strong>${esc(g.location)}: ${esc(g.category)}</strong>
-        <span>${g.n} separate tickets. Check root cause.</span></div>`).join('')
-    : '<p class="muted">No repeat problems yet.</p>';
- 
-  const queue = open.slice().sort((a, b) => priority(b) - priority(a));
-  $('#queue-body').innerHTML = queue.length ? queue.map((r) => {
-    const p = priority(r), lv = level(p);
-    const created = getCreatedAt(r);
-    return `<tr>
-      <td>${badge(p, lv)}</td>
-      <td class="issue-cell"><strong>${esc(r.summary)}</strong><span class="muted small">${esc(r.id)}, ${timeAgo(created)}</span></td>
-      <td>${esc(r.location)}</td>
-      <td>${esc(r.dept)}</td>
-      <td>${r.reports}</td>
-      <td>
-        <select data-id="${esc(r.id)}" aria-label="Status for ${esc(r.id)}">
-          ${STATUSES.map((s) => `<option ${s === r.status ? 'selected' : ''}>${s}</option>`).join('')}
-        </select>
-        ${isOverdue(r) ? '<span class="chip overdue">Overdue</span>' : ''}
-      </td></tr>`;
-  }).join('') : '<tr><td colspan="6" class="muted">The queue is empty.</td></tr>';
+/* ---------- 4d. LEADERBOARD & COLLEGE PROFILES ---------- */
+async function renderLeaderboard() {
+  const tbody = $('#leaderboard-body');
+  if (!tbody) return;
+  tbody.innerHTML = '<tr><td colspan="7" class="muted">Loading college standings...</td></tr>';
+  try {
+    const res = await fetch(`${API_BASE}/api/leaderboard`);
+    if (!res.ok) throw new Error('Bad response');
+    const rows = await res.json();
+    if (!rows.length) {
+      tbody.innerHTML = '<tr><td colspan="7" class="muted">No colleges on the board yet. Submit a report to get started.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = rows.map((c) => `
+      <tr class="lb-row" data-college-id="${esc(c.id)}" tabindex="0">
+        <td><strong>#${c.rank}</strong></td>
+        <td>
+          <strong>${esc(c.name)}</strong>
+          ${c.city ? `<span class="muted small"> · ${esc(c.city)}</span>` : ''}
+          ${!c.claimed ? ' <span class="chip">Unclaimed</span>' : ''}
+        </td>
+        <td><span class="badge badge-medium"><b>${c.points}</b> pts</span></td>
+        <td>${c.verified_count ? `${c.on_time_rate}%` : '—'}</td>
+        <td>${c.verified_count} / ${c.total_reports}</td>
+        <td>${c.avg_fix_hours !== null ? `${c.avg_fix_hours} h` : '—'}</td>
+        <td>${c.flag_count ? `<span class="chip overdue">${c.flag_count}</span>` : '0'}</td>
+      </tr>
+    `).join('');
+  } catch (err) {
+    tbody.innerHTML = '<tr><td colspan="7" class="muted">Could not load leaderboard.</td></tr>';
+  }
 }
- 
-function setupDashboard() {
-  $('#queue-body').addEventListener('change', async (e) => {
-    const sel = e.target.closest('select');
-    if (!sel) return;
-    const r = reports.find((x) => x.id === sel.dataset.id);
-    if (!r) return;
-    r.status = sel.value;
-    
-    // FIX: Using correct casing for update
-    const updatePayload = { status: r.status };
-    if (r.status === 'Resolved') {
-      updatePayload.resolvedAt = Date.now();
-    }
- 
-    if (!USE_MOCK) {
-      try {
-        await fetch(`${API_BASE}/api/reports/${r.id}`, {
-          method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(updatePayload),
-        });
-      } catch (err) { toast('Could not reach the server.'); }
-    }
-    toast(r.status === 'Resolved' ? r.id + ' marked resolved' : r.id + ' is now ' + r.status.toLowerCase());
-    
-    // Reload from DB to ensure local state matches remote state
-    await loadReports();
-    renderDashboard();
+
+async function openCollegeProfile(collegeId) {
+  const modal = $('#college-modal');
+  const title = $('#college-modal-title');
+  const sub = $('#college-modal-sub');
+  const body = $('#college-profile-body');
+  if (!modal) return;
+
+  modal.hidden = false;
+  title.textContent = 'Loading profile...';
+  sub.textContent = '';
+  body.innerHTML = '<p class="muted">Fetching college record...</p>';
+
+  try {
+    const res = await fetch(`${API_BASE}/api/colleges/${encodeURIComponent(collegeId)}`);
+    if (!res.ok) throw new Error('Not found');
+    const data = await res.json();
+    const c = data.college;
+    const s = data.stats;
+    const list = data.reports || [];
+
+    title.textContent = c.name;
+    sub.textContent = `${c.city ? c.city + ' · ' : ''}Rank #${c.rank} · ${c.claimed ? 'Verified college account' : 'Unclaimed profile'}`;
+
+    const sevLabels = { 5: 'Critical (12h SLA)', 4: 'High (24h SLA)', 3: 'Medium (48h SLA)', 2: 'Low (72h SLA)', 1: 'Minor (72h SLA)' };
+    body.innerHTML = `
+      <div class="profile-stats">
+        <div class="profile-stat"><b>${s.points}</b><span>Points</span></div>
+        <div class="profile-stat"><b>${s.verified_count ? s.on_time_rate + '%' : '—'}</b><span>SLA Obedience</span></div>
+        <div class="profile-stat"><b>${s.avg_fix_hours !== null ? s.avg_fix_hours + ' h' : '—'}</b><span>Avg Fix Time</span></div>
+        <div class="profile-stat"><b>${s.flag_count}</b><span>Not-Fixed Flags</span></div>
+      </div>
+
+      <div class="profile-section">
+        <h3>SLA Obedience by Severity</h3>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr><th>Severity</th><th>Total</th><th>Verified</th><th>On-Time SLA</th><th>Avg Fix</th></tr>
+            </thead>
+            <tbody>
+              ${s.by_severity.map((row) => `
+                <tr>
+                  <td>${sevLabels[row.severity] || 'Severity ' + row.severity}</td>
+                  <td>${row.total}</td>
+                  <td>${row.verified}</td>
+                  <td>${row.on_time_rate !== null ? row.on_time_rate + '%' : '—'}</td>
+                  <td>${row.avg_fix_hours !== null ? row.avg_fix_hours + ' h' : '—'}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="profile-section">
+        <h3>Recent Issues (${list.length})</h3>
+        <div class="profile-issues">
+          ${list.length ? list.map((r) => `
+            <div class="profile-issue-row">
+              <div>
+                <strong>${esc(r.summary)}</strong>
+                <span class="muted small">${esc(r.location)}${r.room ? ', ' + esc(r.room) : ''} · Severity ${r.severity || 2}</span>
+              </div>
+              <span class="chip status-${slug(r.status)}">${esc(r.status)}</span>
+            </div>
+          `).join('') : '<p class="muted small">No issues reported yet.</p>'}
+        </div>
+      </div>
+    `;
+  } catch (err) {
+    title.textContent = 'College Profile';
+    body.innerHTML = '<p class="muted">Could not load this college profile.</p>';
+  }
+}
+
+function setupLeaderboard() {
+  $('#refresh-lb-btn')?.addEventListener('click', renderLeaderboard);
+  $('#leaderboard-body')?.addEventListener('click', (e) => {
+    const row = e.target.closest('.lb-row');
+    if (row) openCollegeProfile(row.dataset.collegeId);
+  });
+
+  const modal = $('#college-modal');
+  const close = () => { if (modal) modal.hidden = true; };
+  $('#college-close')?.addEventListener('click', close);
+  $('#college-backdrop')?.addEventListener('click', close);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && modal && !modal.hidden) close();
   });
 }
  
@@ -869,8 +937,17 @@ function setupSettings() {
 (async function start() {
   setupTheme();
   setupSettings();
-  await loadReports();
+  await Promise.all([loadColleges(), loadReports()]);
   setupForm();
   setupIssues();
-  setupDashboard();
+  setupLeaderboard();
+
+  const hash = window.location.hash || '';
+  if (hash === '#leaderboard') {
+    showView('leaderboard');
+  } else if (hash.startsWith('#college=')) {
+    const cid = decodeURIComponent(hash.slice('#college='.length));
+    showView('leaderboard');
+    if (cid) openCollegeProfile(cid);
+  }
 })();
