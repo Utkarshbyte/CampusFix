@@ -3,8 +3,7 @@ import sys
 import json
 import time
 from pathlib import Path
-from typing import Optional, List
-import requests
+from typing import Optional, Literal
 from google import genai
 from google.genai import types
 from fastapi import FastAPI, HTTPException
@@ -13,14 +12,17 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from supabase import create_client, Client
 
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
 # Base directory for resolving static assets
 BASE_DIR = Path(__file__).resolve().parent
 
 # Telegram alert helper
 from telegram_notifier import send_telegram_alert
-
-TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "yourbottoken")
-TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "yourchatid")
 
 # ==========================================
 # Configuration & Setup
@@ -38,22 +40,24 @@ app.add_middleware(
 )
 
 # Initialize the Gemini SDK
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "yourgeminikey")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
-client = genai.Client(
-    api_key=GEMINI_API_KEY, 
-    http_options={'timeout': 5.0}
+client = (
+    genai.Client(api_key=GEMINI_API_KEY, http_options={"timeout": 20.0})
+    if GEMINI_API_KEY
+    else None
 )
 
 # Initialize Supabase
-SUPABASE_URL = os.getenv("SUPABASE_URL", "https://qzbxoiuzymdnqfoylucp.supabase.co")
-SUPABASE_KEY = os.getenv("SUPABASE_KEY", "sb_publishable_ji3iPqw54QbcTVZjPD5hXA_uVTX6x5m")
+SUPABASE_URL = os.getenv("SUPABASE_URL")
+SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 
 supabase: Optional[Client] = None
-try:
-    supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
-except Exception as e:
-    print(f"Supabase connection warning: {e}")
+if SUPABASE_URL and SUPABASE_KEY:
+    try:
+        supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
+    except Exception as e:
+        print(f"Supabase connection warning: {e}")
 
 # ==========================================
 # Pydantic Schemas
@@ -66,15 +70,29 @@ class ReportCreate(BaseModel):
     photo: Optional[str] = None
 
 class ReportStatusUpdate(BaseModel):
-    status: str
+    status: Literal["Reported", "Assigned", "In progress", "Resolved", "Verified Closed"]
     resolvedAt: Optional[int] = None
 
 # ==========================================
 # Helper Functions
 # ==========================================
 
+def _fallback_triage(description: str) -> dict:
+    return {
+        "category": "General",
+        "dept": "Campus admin office",
+        "severity": 2,
+        "safety": False,
+        "summary": (description[:67] + "...") if len(description) > 70 else description,
+    }
+
+
 def triage_issue_with_ai(description: str) -> dict:
     """Uses the Gemini SDK with retry logic for busy servers."""
+    if not client:
+        print("AI Triage Fallback Triggered: GEMINI_API_KEY not configured.")
+        return _fallback_triage(description)
+
     prompt = f"""
     Analyze this campus issue report: "{description}"
     
@@ -114,13 +132,7 @@ def triage_issue_with_ai(description: str) -> dict:
                 continue
                 
             print(f"AI Triage Fallback Triggered: {e}")
-            return {
-                "category": "General",
-                "dept": "Campus admin office",
-                "severity": 2,
-                "safety": False,
-                "summary": (description[:67] + "...") if len(description) > 70 else description
-            }
+            return _fallback_triage(description)
 
 # ==========================================
 # Static Frontend Routes (for Vercel & Local)
@@ -154,13 +166,19 @@ def serve_js():
 @app.get("/api")
 @app.get("/api/health")
 def health_check():
-    return {"status": "ok", "app": "CampusFix API"}
+    return {
+        "status": "ok",
+        "app": "CampusFix API",
+        "db_configured": supabase is not None,
+        "ai_configured": client is not None,
+        "telegram_configured": bool(os.getenv("TELEGRAM_BOT_TOKEN") and os.getenv("TELEGRAM_CHAT_ID")),
+    }
 
 @app.get("/api/reports")
 def get_reports():
     """Fetches all reports from Supabase."""
     if not supabase:
-        raise HTTPException(status_code=500, detail="Database credentials not configured.")
+        raise HTTPException(status_code=503, detail="Database credentials not configured.")
     try:
         response = supabase.table("reports").select("*").execute()
         return response.data
@@ -171,7 +189,7 @@ def get_reports():
 def create_report(report_in: ReportCreate):
     """Classifies issue with AI, checks for duplicates, saves report, and triggers alerts."""
     if not supabase:
-        raise HTTPException(status_code=500, detail="Database credentials not configured.")
+        raise HTTPException(status_code=503, detail="Database credentials not configured.")
 
     # 1. AI Classification
     ai_data = triage_issue_with_ai(report_in.description)
@@ -263,7 +281,7 @@ def create_report(report_in: ReportCreate):
 def update_report_status(report_id: str, update_data: ReportStatusUpdate):
     """Updates status and resolution timestamp."""
     if not supabase:
-        raise HTTPException(status_code=500, detail="Database credentials not configured.")
+        raise HTTPException(status_code=503, detail="Database credentials not configured.")
 
     payload = {"status": update_data.status}
     if update_data.status == "Resolved":
@@ -283,7 +301,7 @@ def update_report_status(report_id: str, update_data: ReportStatusUpdate):
 def verify_report(report_id: str):
     """Increments the verification count for a resolved issue."""
     if not supabase:
-        raise HTTPException(status_code=500, detail="Database credentials not configured.")
+        raise HTTPException(status_code=503, detail="Database credentials not configured.")
     
     try:
         # Fetch current verifications
@@ -308,7 +326,7 @@ def verify_report(report_id: str):
 def flag_report(report_id: str):
     """Flags a fake resolution, reopening the ticket with critical severity."""
     if not supabase:
-        raise HTTPException(status_code=500, detail="Database credentials not configured.")
+        raise HTTPException(status_code=503, detail="Database credentials not configured.")
     try:
         payload = {
             "status": "In progress",

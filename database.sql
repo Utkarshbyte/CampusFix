@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS reports (
     location TEXT,
     room TEXT,
     reports INT DEFAULT 1,
+    verifications INT DEFAULT 0,
     status TEXT DEFAULT 'Reported',
     "createdAt" BIGINT,
     "resolvedAt" BIGINT,

@@ -127,6 +127,7 @@ input[type=text]:focus, select:focus, textarea:focus { border-color: var(--ink);
 .drop-empty { display: grid; gap: 2px; text-align: center; color: var(--muted); pointer-events: none; }
 .drop-empty strong { color: var(--ink); }
 .drop img { width: 100%; max-height: 220px; object-fit: cover; display: block; }
+.drop img[hidden], [hidden] { display: none !important; }
 
 .voice { display: flex; gap: 6px; }
 .voice select { width: auto; padding: 6px 8px; font-size: 0.85rem; }
